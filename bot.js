@@ -344,16 +344,68 @@ function buildManualPendingMessage(amount, methodLabel, maskedDetails, userWithd
     "\u23F3 Pending admin approval...";
 }
 
-function buildPayoutChannelMessage(methodLabel, userWithdrawalCount, userId, amount, netAmount, maskedDetails, paymentRef, statusText) {
-  var methodIcon = methodLabel === "UPI" ? "\u26A1" : "\uD83C\uDF81";
-  var userLink = '<a href="tg://user?id=' + userId + '"><b>' + userId + '</b></a>';
-  return "\u26A0\uFE0F New " + methodLabel + " Payout Request! (#" + userWithdrawalCount + ")\n\n" +
-    "User : " + userLink + "\n" +
-    "Request Amount : " + RUPEE + amount + "\n" +
-    "Amount After Tax : " + RUPEE + netAmount.toFixed(2) + "\n" +
-    "UPI ID : " + maskedDetails + "\n" +
-    "Payment Ref : " + paymentRef + "\n\n" +
-    "Manual UPI Response : " + statusText;
+function buildPayoutChannelMessage(
+  methodLabel,
+  userWithdrawalCount,
+  userId,
+  amount,
+  netAmount,
+  upiDetails,
+  paymentRef,
+  statusText,
+  options
+) {
+  options = options || {};
+  var isApproved = Boolean(options.isApproved);
+  var adminName = options.adminName || "Admin";
+  var approvedAmount =
+    typeof options.approvedAmount === "number"
+      ? options.approvedAmount.toFixed(2)
+      : netAmount.toFixed(2);
+
+  var headerLine =
+    "\u26A0\uFE0F <b>New " +
+    methodLabel +
+    " Payout Request! (<code>#" +
+    userWithdrawalCount +
+    "</code>)</b>";
+
+  var userLine = "User : <code>" + userId + "</code>";
+  var requestAmountLine =
+    "<b>Request Amount</b> : <code>" + RUPEE + amount + "</code>";
+  var afterTaxLine =
+    "<b>Amount After Tax</b> : <code>" + RUPEE + netAmount.toFixed(2) + "</code>";
+  var upiLine =
+    "<b>UPI ID</b> : <tg-spoiler><code>" + upiDetails + "</code></tg-spoiler>";
+  var paymentRefLine =
+    "<b>Payment Ref</b> : <code>" + paymentRef + "</code>";
+
+  var responseValue = isApproved
+    ? "<code>Approved by " +
+      adminName +
+      " | Amount " +
+      RUPEE +
+      approvedAmount +
+      " successfully</code>"
+    : statusText || "Under Review";
+
+  var responseLine = "<b>Manual UPI Response</b> : " + responseValue;
+
+  return (
+    headerLine +
+    "\n\n" +
+    userLine +
+    "\n" +
+    requestAmountLine +
+    "\n" +
+    afterTaxLine +
+    "\n" +
+    upiLine +
+    "\n" +
+    paymentRefLine +
+    "\n\n" +
+    responseLine
+  );
 }
 
 function buildWithdrawalConfirmMessage(amount, payoutAmount, taxAmount, walletOrUpi) {
@@ -362,6 +414,14 @@ function buildWithdrawalConfirmMessage(amount, payoutAmount, taxAmount, walletOr
     "Wallet: <code>" + walletOrUpi + "</code>";
   return "<b>Withdrawal Confirmation</b>\n\n<blockquote>" + bodyText + "</blockquote>\n\nConfirm your transaction by clicking Confirm";
 }
+
+function buildWithdrawalSubmittedMessage() {
+  return (
+    "\uD83C\uDF8A <b>Withdrawal Is Successfully Submitted!</b>\n\n" +
+    "<blockquote>\u23F3 Now Just Chill While The Admin Gives The Green Light!</blockquote>"
+  );
+}
+
 
 const userSchema = new mongoose.Schema({
   userId: { type: Number, required: true, unique: true },
