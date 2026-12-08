@@ -327,21 +327,11 @@ function buildSuccessMessage(amount, masked, txnNumber, processTime, methodName)
     "\u2705 Please Check Your " + methodName + " Account!";
 }
 
-function buildManualPendingMessage(amount, methodLabel, maskedDetails, userWithdrawalCount, taxAmount, netAmount, newBalance) {
-  var taxLine;
-  if (taxAmount > 0) {
-    taxLine = "\uD83D\uDCC9 Tax: " + RUPEE + taxAmount.toFixed(2) + " | \u2705 Receive: " + RUPEE + netAmount.toFixed(2);
-  } else {
-    taxLine = "\u2705 Receive: " + RUPEE + amount.toFixed(2) + " (no tax)";
-  }
-  var methodIcon = methodLabel === "UPI" ? "\u26A1" : "\uD83C\uDF81";
-  return "\u2705 REQUEST SUBMITTED\n\n" +
-    "\uD83D\uDCB8 " + RUPEE + amount.toFixed(2) + " \u2192 " + methodLabel + "\n" +
-    methodIcon + " " + maskedDetails + "\n" +
-    "\uD83C\uDD94 #" + userWithdrawalCount + "\n\n" +
-    taxLine + "\n" +
-    "\uD83D\uDCB5 New Balance: " + RUPEE + newBalance.toFixed(2) + "\n\n" +
-    "\u23F3 Pending admin approval...";
+function buildManualPendingMessage() {
+  return (
+    "\uD83C\uDF8A <b>Withdrawal Is Successfully Submitted!</b>\n\n" +
+    "<blockquote>\u23F3 Now Just Chill While The Admin Gives The Green Light!</blockquote>"
+  );
 }
 
 function buildPayoutChannelMessage(
@@ -375,8 +365,9 @@ function buildPayoutChannelMessage(
     "<b>Request Amount</b> : <code>" + RUPEE + amount + "</code>";
   var afterTaxLine =
     "<b>Amount After Tax</b> : <code>" + RUPEE + netAmount.toFixed(2) + "</code>";
-  var upiLine =
-    "<b>UPI ID</b> : <tg-spoiler><code>" + upiDetails + "</code></tg-spoiler>";
+  var upiLine = isApproved
+    ? "<b>UPI ID</b> : <tg-spoiler><code>" + upiDetails + "</code></tg-spoiler>"
+    : "<b>UPI ID</b> : <code>" + upiDetails + "</code>";
   var paymentRefLine =
     "<b>Payment Ref</b> : <code>" + paymentRef + "</code>";
 
@@ -421,7 +412,6 @@ function buildWithdrawalSubmittedMessage() {
     "<blockquote>\u23F3 Now Just Chill While The Admin Gives The Green Light!</blockquote>"
   );
 }
-
 
 const userSchema = new mongoose.Schema({
   userId: { type: Number, required: true, unique: true },
