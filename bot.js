@@ -2588,12 +2588,12 @@ bot.callbackQuery(/^status_wd_view_/, async (ctx) => {
   var wd = await Withdrawal.findOne({ withdrawalId: wdId }).lean();
   if (!wd) return ctx.answerCallbackQuery({ text: "Not found", show_alert: true }).catch(() => { });
   var userLink = '<a href="tg://user?id=' + wd.userId + '"><b>' + wd.userId + '</b></a>';
-  var maskedDetails = halfMaskDetails(wd.method, wd.details);
+  var fullDetails = wd.details;
   var methodDisplay = wd.method.toUpperCase();
   var methodIcon = wd.method.toLowerCase() === "upi" ? "⚡" : wd.method.toLowerCase() === "bank" ? "🏦" : "🎁";
   var taxAmount = wd.taxAmount || 0;
   var netAmount = wd.netAmount || (wd.amount - taxAmount);
-  var text = "⚠️ <b>New " + methodDisplay + " Payout Request!</b> <code>(#" + wd.userWithdrawalCount + ")</code>\n\nUser : " + userLink + "\nRequest Amount : " + RUPEE + "<code>" + wd.amount + "</code>\nAmount After Tax : " + RUPEE + "<code>" + netAmount.toFixed(2) + "</code>\n" + methodIcon + " <b>" + methodDisplay + " ID :</b> <code>" + maskedDetails + "</code>\n\n📊 <b>Status:</b> ⏳ Pending";
+  var text = "⚠️ <b>New " + methodDisplay + " Payout Request!</b> <code>(#" + wd.userWithdrawalCount + ")</code>\n\nUser : " + userLink + "\nRequest Amount : " + RUPEE + "<code>" + wd.amount + "</code>\nAmount After Tax : " + RUPEE + "<code>" + netAmount.toFixed(2) + "</code>\n" + methodIcon + " <b>" + methodDisplay + " ID :</b> <tg-spoiler><code>" + fullDetails + "</code></tg-spoiler>\n\n📊 <b>Status:</b> ⏳ Pending";
   var kb = new InlineKeyboard()
     .row({ text: "Approve ✅", callback_data: "wd_app_" + wd.withdrawalId, style: "success" })
     .row({ text: "Reject ❌", callback_data: "wd_rej_" + wd.withdrawalId, style: "danger" })
@@ -2602,6 +2602,7 @@ bot.callbackQuery(/^status_wd_view_/, async (ctx) => {
     .row({ text: "Back", callback_data: "status_wd_requests", style: "primary" });
   await ctx.editMessageText(text, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
 });
+
 
 bot.callbackQuery("status_wd_stats", async (ctx) => {
   ctx.answerCallbackQuery().catch(() => { });
