@@ -4641,7 +4641,7 @@ bot.callbackQuery("qp_set_tax", async (ctx) => {
   await ctx.editMessageText("📊 <b>Set Quick Pay Tax</b>\n\nCurrent: " + cur + "%\n\n📝 Send new tax % (0-50):", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "adm_quick_pay", style: "danger" }]] } }).catch(() => { });
 });
 
-Bot.callbackQuery(/^wd_app_/, async (ctx) => {
+bot.callbackQuery(/^wd_app_/, async (ctx) => {
   if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
   var wdId = ctx.callbackQuery.data.replace("wd_app_", "");
   var wd = await Withdrawal.findOne({ withdrawalId: wdId });
@@ -4674,6 +4674,7 @@ Bot.callbackQuery(/^wd_app_/, async (ctx) => {
     await ctx.editMessageText(buildPayoutChannelMessage(methodDisplay, wd.userWithdrawalCount, wd.userId, wd.amount, netAmount, hiddenDetails, wd.paymentRef || "-", "approved by " + adminTag + " at " + formatDateTime(processTime)), { parse_mode: "HTML" }).catch(() => { });
   } catch (e) { }
 });
+
 
 bot.callbackQuery(/^wd_rej_/, async (ctx) => {
   if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
