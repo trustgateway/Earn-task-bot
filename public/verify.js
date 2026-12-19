@@ -6,13 +6,13 @@ let currentUserId = null;
 let verifyData = null;
 
 function getUserId() {
-  if (tg && tg.initDataUnsafe?.user?.id) return String(tg.initDataUnsafe.user.id);
-  let testId = localStorage.getItem('miniapp_test_id');
-  if (!testId) {
-    testId = prompt("Enter Test User ID:", "8061612320") || "8061612320";
-    localStorage.setItem('miniapp_test_id', testId);
-  }
-  return testId;
+  return tg?.initDataUnsafe?.user?.id ? String(tg.initDataUnsafe.user.id) : null;
+}
+
+function authHeaders(extra = {}) {
+  const headers = new Headers(extra);
+  if (tg?.initData) headers.set('X-Telegram-Init-Data', tg.initData);
+  return headers;
 }
 
 async function initVerify() {
@@ -25,12 +25,16 @@ async function initVerify() {
     } catch (e) {}
   }
   currentUserId = getUserId();
+  if (!currentUserId || !tg?.initData) {
+    showFailed('Open this page from the Telegram Mini App.');
+    return;
+  }
   await checkVerification();
 }
 
 async function checkVerification() {
   try {
-    const res = await fetch(`/miniapp/api/verify/${currentUserId}`);
+    const res = await fetch(`/miniapp/api/verify/${currentUserId}`, { headers: authHeaders() });
     const data = await res.json();
 
     if (!data.success) { showFailed("User not found"); return; }
@@ -145,8 +149,8 @@ async function submitDeviceVerification() {
     let deviceHash = generateDeviceHash();
     const res = await fetch('/miniapp/api/verify/submit', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId: currentUserId, deviceHash })
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ deviceHash })
     });
     const result = await res.json();
 

@@ -4,6 +4,8 @@ const mongoose = require("mongoose");
 const express = require("express");
 const path = require("path");
 const axios = require("axios");
+const { createTelegramAuthMiddleware } = require("./miniapp-auth");
+const { registerMiniAppRoutes } = require("./miniapp-routes");
 
 const RUPEE = String.fromCharCode(8377);
 const configCache = { data: {}, loaded: false, lastLoad: 0 };
@@ -16,7 +18,7 @@ app.use(express.json({ limit: "10mb" }));
 app.use((req, res, next) => {
   res.header("Access-Control-Allow-Origin", "*");
   res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-  res.header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With");
+  res.header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, X-Telegram-Init-Data");
   if (req.method === "OPTIONS") return res.sendStatus(200);
   next();
 });
@@ -35,6 +37,7 @@ if (!BOT_TOKEN || !MONGO_URI) {
   process.exit(1);
 }
 
+const miniAppAuth = createTelegramAuthMiddleware(BOT_TOKEN);
 const bot = new Bot(BOT_TOKEN);
 const userState = {};
 const CURRENT_LAYOUT_VERSION = "v3.0.0";
@@ -542,6 +545,15 @@ const adminLogSchema = new mongoose.Schema({
 });
 const AdminLog = mongoose.models.AdminLog || mongoose.model("AdminLog", adminLogSchema);
 
+const verificationSchema = new mongoose.Schema({
+  userId: { type: Number, required: true, unique: true },
+  deviceHash: { type: String, default: "" },
+  verified: { type: Boolean, default: false },
+  reason: { type: String, default: "" },
+  verifiedAt: { type: Date, default: null }
+});
+const Verification = mongoose.models.Verification || mongoose.model("Verification", verificationSchema);
+
 const upiPaymentSchema = new mongoose.Schema({
   orderId: { type: String, required: true, unique: true },
   userId: { type: Number, required: true },
@@ -760,6 +772,60 @@ async function getConfig(key, defaultValue) {
   let value = conf ? conf.value : defaultValue;
   configCache.data[key] = value;
   return value;
+}
+
+async function getMiniAppUrl(page = "") {
+  var configuredUrl = process.env.MINIAPP_URL || process.env.MINI_APP_URL || process.env.WEB_APP_URL || await getConfig("miniapp_url", "");
+  var baseUrl = configuredUrl || process.env.RENDER_EXTERNAL_URL || process.env.PUBLIC_URL || process.env.BASE_URL;
+  if (!baseUrl) return null;
+  try {
+    var normalizedBase = String(baseUrl).trim();
+    var lowerBase = normalizedBase.toLowerCase();
+    if (!lowerBase.startsWith("http://") && !lowerBase.startsWith("https://")) normalizedBase = "https://" + normalizedBase;
+    var parsed = new URL(normalizedBase);
+    if (parsed.protocol !== "https:" || !parsed.hostname || parsed.username || parsed.password) return null;
+
+    var appPath = parsed.pathname === "/" ? "" : parsed.pathname;
+    while (appPath.length > 1 && appPath.endsWith("/")) appPath = appPath.slice(0, -1);
+    if (appPath.endsWith("/miniapp/verify")) appPath = appPath.slice(0, -"/verify".length);
+
+    if (!appPath.endsWith("/miniapp")) appPath = appPath ? appPath + "/miniapp" : "/miniapp";
+    if (page) {
+      var pagePath = String(page).split("/").filter(Boolean).join("/");
+      if (!appPath.endsWith("/" + pagePath)) appPath += "/" + pagePath;
+    }
+
+    parsed.pathname = appPath;
+    parsed.search = "";
+    parsed.hash = "";
+    return parsed.toString();
+  } catch (_) {
+    return null;
+  }
+}
+
+async function sendMiniAppLaunchButton(ctx) {
+  var miniAppUrl = await getMiniAppUrl();
+  if (!miniAppUrl) return;
+  await ctx.reply("📱 Open the Mini App:", {
+    reply_markup: new InlineKeyboard().webApp("🚀 Open Mini App", miniAppUrl)
+  }).catch(function() { });
+}
+
+async function setMiniAppMenuButton() {
+  var miniAppUrl = await getMiniAppUrl();
+  if (!miniAppUrl) return;
+  try {
+    await bot.api.setChatMenuButton({
+      menu_button: {
+        type: "web_app",
+        text: "Open App",
+        web_app: { url: miniAppUrl }
+      }
+    });
+  } catch (error) {
+    console.warn("Mini App menu button could not be set:", error && error.message ? error.message : error);
+  }
 }
 
 async function setConfig(key, value) {
@@ -3916,6 +3982,7 @@ bot.command("start", async (ctx) => {
     } catch (htmlErr) {
       await ctx.reply(titleText + "\n\n" + linkPrefix + linkClickable + "\n" + finalLink, { reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
     }
+    await sendMiniAppLaunchButton(ctx);
   } catch (err) {
     try { await ctx.reply("❌ Error: " + err.message).catch(() => { }); } catch (e) { }
   }
@@ -4694,15 +4761,18 @@ bot.callbackQuery("qp_set_tax", async (ctx) => {
 bot.callbackQuery(/^wd_app_/, async (ctx) => {
   if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
   var wdId = ctx.callbackQuery.data.replace("wd_app_", "");
-  var wd = await Withdrawal.findOne({ withdrawalId: wdId });
-  if (!wd || wd.status !== "Pending") return ctx.answerCallbackQuery({ text: "Already processed", show_alert: true }).catch(() => { });
+  var pendingWd = await Withdrawal.findOne({ withdrawalId: wdId, status: "Pending" }).lean();
+  if (!pendingWd) return ctx.answerCallbackQuery({ text: "Already processed", show_alert: true }).catch(() => { });
   var processTime = new Date();
   var adminTag = ctx.from.username ? "@" + ctx.from.username : (ctx.from.first_name || "Admin");
-  wd.status = "Approved";
-  if (!wd.txnNumber) wd.txnNumber = generateTxnNumber();
-  wd.approvedBy = adminTag;
-  wd.approvedAt = processTime;
-  await wd.save();
+  var updateFields = { status: "Approved", approvedBy: adminTag, approvedAt: processTime };
+  if (!pendingWd.txnNumber) updateFields.txnNumber = generateTxnNumber();
+  var wd = await Withdrawal.findOneAndUpdate(
+    { withdrawalId: wdId, status: "Pending" },
+    { $set: updateFields },
+    { new: true }
+  );
+  if (!wd) return ctx.answerCallbackQuery({ text: "Already processed", show_alert: true }).catch(() => { });
   await LiveFund.findOneAndUpdate({ key: "main_fund" }, { $inc: { usedFund: wd.amount } }, { upsert: true });
   var serverUrl = process.env.RENDER_EXTERNAL_URL || ("http://localhost:" + PORT);
   if (serverUrl.indexOf("http") !== 0) serverUrl = "https://" + serverUrl;
@@ -4729,19 +4799,25 @@ bot.callbackQuery(/^wd_app_/, async (ctx) => {
 bot.callbackQuery(/^wd_rej_/, async (ctx) => {
   if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
   var wdId = ctx.callbackQuery.data.replace("wd_rej_", "");
-  var wd = await Withdrawal.findOne({ withdrawalId: wdId });
-  if (!wd || wd.status !== "Pending") return ctx.answerCallbackQuery({ text: "Already processed", show_alert: true }).catch(() => { });
   var processTime = new Date();
   var adminTag = ctx.from.username ? "@" + ctx.from.username : (ctx.from.first_name || "Admin");
-  wd.status = "Rejected";
-  wd.approvedBy = adminTag;
-  wd.approvedAt = processTime;
-  await wd.save();
+  var wd = await Withdrawal.findOneAndUpdate(
+    { withdrawalId: wdId, status: "Pending" },
+    { $set: { status: "Rejected", approvedBy: adminTag, approvedAt: processTime } },
+    { new: true }
+  );
+  if (!wd) return ctx.answerCallbackQuery({ text: "Already processed", show_alert: true }).catch(() => { });
   var user = await getUser(wd.userId);
   user.balance += wd.amount;
   user.withdrawnTotal = Math.max(0, (user.withdrawnTotal || 0) - wd.amount);
   await user.save();
   await logBalanceHistory(wd.userId, "Withdrawal Refunded", wd.amount);
+  var taxAmountForRefund = Math.max(0, Number(wd.taxAmount) || 0);
+  if (taxAmountForRefund > 0) {
+    var taxOwnerId = Number(await getConfig("owner_id", MAIN_OWNER_ID)) || MAIN_OWNER_ID;
+    var taxOwner = await User.findOneAndUpdate({ userId: taxOwnerId }, { $inc: { balance: -taxAmountForRefund } }, { new: true });
+    if (taxOwner) await logBalanceHistory(taxOwnerId, "Withdrawal Tax Reversed (Rejected)", -taxAmountForRefund);
+  }
   await ctx.answerCallbackQuery({ text: "❌ Rejected!" }).catch(() => { });
   try { await bot.api.sendMessage(wd.userId, "❌ <b>Withdrawal Rejected</b>\n\n💰 " + RUPEE + wd.amount.toFixed(2) + "\n💵 Refunded: " + RUPEE + user.balance.toFixed(2), { parse_mode: "HTML" }).catch(() => { }); } catch (e) { }
   var maskedDetails = halfMaskDetails(wd.method, wd.details);
@@ -5955,38 +6031,43 @@ app.get("/receipt/:id", async (req, res) => {
 
 app.get("/", (req, res) => res.send("Bot Server Live!"));
 app.get("/health", (req, res) => res.json({ status: "ok", uptime: process.uptime() }));
-app.get("/miniapp", (req, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
-app.get("/miniapp/withdraw", (req, res) => res.sendFile(path.join(__dirname, "public", "withdraw.html")));
-app.get("/miniapp/task", (req, res) => res.sendFile(path.join(__dirname, "public", "task.html")));
-app.get("/miniapp/pay", (req, res) => res.sendFile(path.join(__dirname, "public", "pay.html")));
-app.get("/miniapp/profile", (req, res) => res.sendFile(path.join(__dirname, "public", "profile.html")));
-app.get("/miniapp/admin", (req, res) => res.sendFile(path.join(__dirname, "public", "admin.html")));
-app.get("/miniapp/history", (req, res) => res.sendFile(path.join(__dirname, "public", "history.html")));
-
-app.get("/miniapp/api/user/:userId", async (req, res) => {
-  try {
-    var uid = parseInt(req.params.userId, 10);
-    var user = await User.findOne({ userId: uid }).lean();
-    if (!user) return res.json({ success: false, error: "User not found" });
-    res.json({ success: true, user: user });
-  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
-});
-
-app.get("/miniapp/api/config", async (req, res) => {
-  try {
-    var config = { appLogo: await getConfig("app_logo", "Task Earn Bot"), botUsername: await getConfig("bot_username", ""), minWithdraw: await getConfig("min_withdraw", 10), maxWithdraw: await getConfig("max_withdraw", 10000), supportUsername: await getConfig("support_username", "Not Set"), ownerId: await getConfig("owner_id", MAIN_OWNER_ID) };
-    res.json({ success: true, config: config });
-  } catch (e) { res.json({ success: false, error: e.message }); }
-});
-
-app.get("/miniapp/api/tasks", async (req, res) => {
-  try { var tasks = await Task.find({ isActive: { $ne: false }, isComplete: true }).lean(); res.json({ success: true, tasks: tasks }); }
-  catch (e) { res.status(500).json({ success: false, error: e.message }); }
-});
-
-app.get("/miniapp/api/is-admin/:userId", async (req, res) => {
-  try { var uid = parseInt(req.params.userId, 10); res.json({ success: true, isAdmin: await isAdmin(uid), isOwner: await isOwner(uid) }); }
-  catch (e) { res.json({ success: false, isAdmin: false }); }
+registerMiniAppRoutes({
+  app,
+  miniAppAuth,
+  bot,
+  BOT_TOKEN,
+  MAIN_OWNER_ID,
+  InputFile,
+  User,
+  Task,
+  TaskSubmission,
+  Withdrawal,
+  BalanceHistory,
+  UPIPayment,
+  Verification,
+  Gateway,
+  BotAdmin,
+  WithdrawSettings,
+  LiveFund,
+  GiftCode,
+  isAdmin,
+  isOwner,
+  isWhitelisted,
+  getConfig,
+  setConfig,
+  getUser,
+  getMethodPayoutChannel,
+  calculateFixedTax,
+  logBalanceHistory,
+  logAdminAction,
+  validateUPI,
+  validateBankAcc,
+  validateIFSC,
+  validateWallet,
+  escapeHtml,
+  generateTxnNumber,
+  generatePaymentRef,
+  rootDir: __dirname
 });
 
 bot.catch((err) => console.error("Bot Error:", err.message));
@@ -5996,7 +6077,13 @@ var MAX_BOT_RETRIES = 15;
 
 async function startBotSafe() {
   try {
-    await bot.start({ onStart: function(info) { console.log("Bot @" + info.username + " running!"); botRetryCount = 0; } });
+    await bot.start({ onStart: function(info) {
+      console.log("Bot @" + info.username + " running!");
+      botRetryCount = 0;
+      setMiniAppMenuButton().catch(function(error) {
+        console.warn("Mini App menu button setup failed:", error && error.message ? error.message : error);
+      });
+    } });
   } catch (err) {
     var errMsg = err && err.message ? err.message : String(err);
     console.error("Bot start error:", errMsg);

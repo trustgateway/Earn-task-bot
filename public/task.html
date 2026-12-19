@@ -3,9 +3,11 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<base href="/miniapp/">
 <title>Tasks</title>
 <link rel="stylesheet" href="style.css">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="/miniapp/miniapp-auth-client.js"></script>
 <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.js"></script>
 <style>
 /* ═══════════════════════════════════════════════════════
@@ -880,7 +882,7 @@ async function handleScreenshot(event) {
     const res = await fetch('/miniapp/api/submit-task', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId, taskId: currentTask.taskId, photoBase64: base64 })
+      body: JSON.stringify({ taskId: currentTask.taskId, photoBase64: base64 })
     });
     const data = await res.json();
 
@@ -926,7 +928,7 @@ async function submitRefer() {
     const res = await fetch('/miniapp/api/submit-refer', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId, taskId: currentTask.taskId, referValue: value })
+      body: JSON.stringify({ taskId: currentTask.taskId, referValue: value })
     });
     const data = await res.json();
 

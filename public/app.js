@@ -264,10 +264,84 @@ function openAddFund() {
 }
 
 // ============================================================
+// 🎁 CLAIM GIFT CODE
+// ============================================================
+async function claimGift() {
+  const input = document.getElementById('giftCode');
+  const message = document.getElementById('giftMsg');
+  const button = document.getElementById('claimGiftBtn');
+  const code = input ? input.value.trim() : '';
+  if (!input || !message) return;
+
+  if (!code || code.length > 100) {
+    message.textContent = 'Enter a valid gift code.';
+    message.className = 'gift-msg error';
+    return;
+  }
+
+  if (!window.Telegram?.WebApp?.initData) {
+    message.textContent = 'Open this page from the Telegram bot to claim a code.';
+    message.className = 'gift-msg error';
+    return;
+  }
+
+  if (button) {
+    button.disabled = true;
+    button.textContent = 'CLAIMING...';
+  }
+  message.textContent = '';
+  message.className = 'gift-msg';
+
+  try {
+    const response = await fetch('/miniapp/api/gift/redeem', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code })
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.success) {
+      message.textContent = data.error || 'Could not claim this gift code.';
+      message.className = 'gift-msg error';
+      return;
+    }
+
+    message.textContent = `Gift claimed! ₹${Number(data.amount || 0).toFixed(2)} added to your balance.`;
+    message.className = 'gift-msg success';
+    input.value = '';
+    window.Telegram.WebApp.HapticFeedback?.notificationOccurred('success');
+  } catch (error) {
+    console.error('Gift claim error:', error);
+    message.textContent = 'Network error. Please try again.';
+    message.className = 'gift-msg error';
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = 'CLAIM';
+    }
+  }
+}
+
+window.claimGift = claimGift;
+
+// ============================================================
 // 🚀 INIT
 // ============================================================
 document.addEventListener('DOMContentLoaded', async () => {
+  const isGiftPage = Boolean(document.getElementById('giftCode'));
+  if (tg) {
+    tg.ready();
+    if (isGiftPage) tg.expand();
+  }
+
   if (!currentUserId) {
+    if (isGiftPage) {
+      const message = document.getElementById('giftMsg');
+      if (message) {
+        message.textContent = 'Open this page from the Telegram bot to claim a code.';
+        message.className = 'gift-msg error';
+      }
+      return;
+    }
     document.body.innerHTML = `
       <div style="padding:50px;text-align:center;color:#00ff88;">
         <h2>⚠️ Open from Telegram</h2>
@@ -276,6 +350,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     `;
     return;
   }
+
+  // The gift page has its own content; it should not issue home-page data requests.
+  if (isGiftPage) return;
 
   await loadUserInfo();
   await loadBalance();

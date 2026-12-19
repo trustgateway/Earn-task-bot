@@ -3,9 +3,11 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<base href="/miniapp/">
 <title>Device Verification</title>
 <link rel="stylesheet" href="style.css">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="/miniapp/miniapp-auth-client.js"></script>
 <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.js"></script>
 <style>
 /* ═══════════════════════════════════════════════════════
@@ -962,7 +964,7 @@ function handleBotPhotoError() {
 // 🚀 MAIN VERIFY FLOW
 // ============================================================
 async function runVerification() {
-  if (!userId) {
+  if (!userId || !tg?.initData) {
     setStatus('error', 'x-circle', 'Please open from Telegram', 'This page requires Telegram Mini App.');
     setBadge('Error', true);
     setCardIcon('x-circle', true);
@@ -1041,7 +1043,6 @@ async function runVerification() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          userId: userId,
           deviceHash: deviceHash
         })
       });
@@ -1068,25 +1069,23 @@ async function runVerification() {
       showContinueButton('retry', 'Try Again');
       haptic('light');
     } else {
-      // Endpoint failed → still allow continue (fail-safe)
-      setStatus('success', 'check-circle-2', 'Verified', 'Proceed to use the bot.');
-      setBadge('Verified', false);
-      setCardIcon('check-circle-2', false);
-      setBotStatus('Access granted', 'check-circle-2', false);
-      showContinueButton('normal', 'Continue to Bot');
-      verified = true;
-      haptic('success');
+      setStatus('error', 'x-circle', 'Verification unavailable', submitData.error || 'Could not verify this device. Please try again.');
+      setBadge('Failed', true);
+      setCardIcon('x-circle', true);
+      setBotStatus('Access not verified', 'x-circle', true);
+      showContinueButton('retry', 'Try Again');
+      verified = false;
+      haptic('error');
     }
 
   } catch (e) {
     console.error('Verify error:', e);
-    // Fail-safe: allow proceed
-    setStatus('success', 'check-circle-2', 'Ready', 'Proceed to use the bot.');
-    setBadge('Ready', false);
-    setCardIcon('check-circle-2', false);
-    setBotStatus('Access granted', 'check-circle-2', false);
-    showContinueButton('normal', 'Continue to Bot');
-    verified = true;
+    setStatus('error', 'x-circle', 'Verification unavailable', 'Check your connection and try again.');
+    setBadge('Failed', true);
+    setCardIcon('x-circle', true);
+    setBotStatus('Access not verified', 'x-circle', true);
+    showContinueButton('retry', 'Try Again');
+    verified = false;
   }
 
   setTimeout(forceScrollEnable, 200);

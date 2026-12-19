@@ -3,9 +3,17 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<base href="/miniapp/">
 <title>Redeem Gift Code - Cash Dominos</title>
 <link rel="stylesheet" href="style.css">
+<style>
+  .gift-msg { min-height: 20px; margin-top: 10px; font-size: 13px; line-height: 1.45; }
+  .gift-msg.error { color: #ff6464; }
+  .gift-msg.success { color: #00ff88; }
+  #claimGiftBtn:disabled { opacity: 0.65; cursor: wait; }
+</style>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="/miniapp/miniapp-auth-client.js"></script>
 </head>
 <body>
 <div class="app">
@@ -23,10 +31,10 @@
   <div class="gift-form">
     <label>GIFT CODE</label>
     <div class="input-row">
-      <input type="text" id="giftCode" placeholder="e.g. FASTIFYGIFT" autocomplete="off" autocapitalize="characters">
-      <button onclick="claimGift()">CLAIM</button>
+      <input type="text" id="giftCode" placeholder="e.g. FASTIFYGIFT" autocomplete="off" autocapitalize="characters" maxlength="100">
+      <button id="claimGiftBtn" type="button" onclick="claimGift()">CLAIM</button>
     </div>
-    <div id="giftMsg" class="gift-msg"></div>
+    <div id="giftMsg" class="gift-msg" role="status" aria-live="polite"></div>
   </div>
 
   <div class="how-it-works">
