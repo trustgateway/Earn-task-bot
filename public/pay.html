@@ -3,9 +3,11 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<base href="/miniapp/">
 <title>Quick Pay</title>
 <link rel="stylesheet" href="style.css">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="/miniapp/miniapp-auth-client.js"></script>
 <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.js"></script>
 <style>
 /* ═══════════════════════════════════════════════════════
@@ -1090,8 +1092,10 @@ async function initiatePay() {
       myBalance = senderData.user.balance || 0;
       document.getElementById('payBalance').textContent = '₹' + myBalance.toFixed(2);
     }
-    if (receiverData.success) {
-      checkedUser.balance = receiverData.user.balance || 0;
+    if (receiverData.success && typeof receiverData.user.balance === 'number') {
+      checkedUser.balance = receiverData.user.balance;
+    } else {
+      delete checkedUser.balance;
     }
 
     // Re-check balance after fresh fetch
@@ -1120,8 +1124,9 @@ async function initiatePay() {
       `₹${myBalance.toFixed(2)} → ₹${(myBalance - amt).toFixed(2)}`;
   }
 
-  document.getElementById('receiverBalanceChange').textContent =
-    `₹${(checkedUser.balance || 0).toFixed(2)} → ₹${((checkedUser.balance || 0) + amt).toFixed(2)}`;
+  document.getElementById('receiverBalanceChange').textContent = typeof checkedUser.balance === 'number'
+    ? `₹${checkedUser.balance.toFixed(2)} → ₹${(checkedUser.balance + amt).toFixed(2)}`
+    : 'Balance hidden';
 
   // Tax warning
   if (payTaxEnabled && payTaxPercent > 0) {
@@ -1164,7 +1169,7 @@ async function confirmPay() {
     const res = await fetch('/miniapp/api/quick-pay', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ senderId: MY_ID, receiverId: checkedUser.userId, amount: amt })
+      body: JSON.stringify({ receiverId: checkedUser.userId, amount: amt })
     });
     const data = await res.json();
 

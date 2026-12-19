@@ -3,9 +3,11 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<base href="/miniapp/">
 <title>Profile</title>
 <link rel="stylesheet" href="style.css">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="/miniapp/miniapp-auth-client.js"></script>
 <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.js"></script>
 <style>
 /* ═══════════════════════════════════════════════════════
@@ -1492,7 +1494,7 @@ async function saveInputModal() {
   try {
     const data = await apiCall('/miniapp/api/update-payment', {
       method: 'POST',
-      body: JSON.stringify({ userId, field, value })
+      body: JSON.stringify({ field, value })
     });
 
     if (data.success) {
