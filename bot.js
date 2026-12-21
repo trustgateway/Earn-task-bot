@@ -4,6 +4,7 @@ const mongoose = require("mongoose");
 const express = require("express");
 const path = require("path");
 const axios = require("axios");
+const crypto = require("crypto");
 
 const RUPEE = String.fromCharCode(8377);
 const configCache = { data: {}, loaded: false, lastLoad: 0 };
@@ -555,6 +556,35 @@ const upiPaymentSchema = new mongoose.Schema({
   createdAt: { type: Date, default: Date.now }
 });
 const UPIPayment = mongoose.models.UPIPayment || mongoose.model("UPIPayment", upiPaymentSchema);
+
+// Mini App "Add Fund" requests (linked 1:1 with UPIPayment via requestId === orderId)
+const addFundSchema = new mongoose.Schema({
+  requestId: { type: String, required: true, unique: true },
+  orderId: { type: String, default: "" },
+  userId: { type: Number, required: true },
+  userName: { type: String, default: "" },
+  amount: { type: Number, required: true },
+  method: { type: String, default: "UPI" },
+  methodKey: { type: String, default: "" },
+  proofFileId: { type: String, default: "" },
+  utr: { type: String, default: "" },
+  status: { type: String, default: "Pending" },
+  approvedBy: { type: String, default: "" },
+  approvedAt: { type: Date, default: null },
+  createdAt: { type: Date, default: Date.now }
+});
+const AddFund = mongoose.models.AddFund || mongoose.model("AddFund", addFundSchema);
+
+// Mini App device verification (see /miniapp/api/verify/*)
+const verificationSchema = new mongoose.Schema({
+  userId: { type: Number, required: true, unique: true },
+  deviceHash: { type: String, default: "" },
+  verified: { type: Boolean, default: false },
+  reason: { type: String, default: "" },
+  verifiedAt: { type: Date, default: null },
+  createdAt: { type: Date, default: Date.now }
+});
+const Verification = mongoose.models.Verification || mongoose.model("Verification", verificationSchema);
 
 const channelSchema = new mongoose.Schema({
   channelId: { type: String, required: true, unique: true },
@@ -3865,6 +3895,33 @@ bot.callbackQuery(/^bc_del_/, async (ctx) => {
   await renderBroadcastPage(ctx);
 });
 
+async function getMiniAppUrl() {
+  var url = process.env.MINIAPP_URL || "";
+  if (!url) { try { url = (await getConfig("miniapp_url", "")) || ""; } catch (e) { } }
+  if (!url && process.env.RENDER_EXTERNAL_URL) url = String(process.env.RENDER_EXTERNAL_URL).replace(/\/+$/, "") + "/miniapp";
+  if (!url) return null;
+  url = String(url).trim();
+  if (url.indexOf("http") !== 0) url = "https://" + url;
+  if (url.indexOf("/miniapp") < 0) url = url.replace(/\/+$/, "") + "/miniapp";
+  return url;
+}
+
+async function sendMiniAppButton(ctx) {
+  try {
+    var url = await getMiniAppUrl();
+    if (!url || url.indexOf("https://") !== 0) return;
+    var kb = new InlineKeyboard().webApp("🚀 Open Mini App", url);
+    await ctx.reply("📱 <b>Mini App</b> — balance, tasks, withdraw & more:", { parse_mode: "HTML", reply_markup: kb }).catch(() => { });
+  } catch (e) { }
+}
+
+bot.command("app", async (ctx) => {
+  var url = await getMiniAppUrl();
+  if (!url || url.indexOf("https://") !== 0) return ctx.reply("Mini App is not configured yet.").catch(() => { });
+  var kb = new InlineKeyboard().webApp("🚀 Open Mini App", url);
+  return ctx.reply("📱 <b>Mini App</b>", { parse_mode: "HTML", reply_markup: kb }).catch(() => { });
+});
+
 bot.command("start", async (ctx) => {
   try {
     delete userState[ctx.from.id];
@@ -5900,6 +5957,7 @@ bot.callbackQuery(/^upi_app_/, async (ctx) => {
   payment.verifiedAt = new Date();
   payment.approvedBy = ctx.from.first_name || "Admin";
   await payment.save();
+  await AddFund.updateOne({ requestId: orderId }, { status: "Approved", approvedBy: payment.approvedBy, approvedAt: new Date() }).catch(() => { });
   var user = await getUser(payment.userId);
   user.balance += payment.amount;
   await user.save();
@@ -5954,38 +6012,1106 @@ app.get("/receipt/:id", async (req, res) => {
 
 app.get("/", (req, res) => res.send("Bot Server Live!"));
 app.get("/health", (req, res) => res.json({ status: "ok", uptime: process.uptime() }));
+// ============================================================
+// 📱 MINI APP PAGES
+// ============================================================
 app.get("/miniapp", (req, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
-app.get("/miniapp/withdraw", (req, res) => res.sendFile(path.join(__dirname, "public", "withdraw.html")));
+app.get("/miniapp/withdraw", (req, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
+app.get("/miniapp/addfund", (req, res) => res.sendFile(path.join(__dirname, "public", "addfund.html")));
+app.get("/miniapp/gift", (req, res) => res.sendFile(path.join(__dirname, "public", "gift.html")));
+app.get("/miniapp/verify", (req, res) => res.sendFile(path.join(__dirname, "public", "verify.html")));
 app.get("/miniapp/task", (req, res) => res.sendFile(path.join(__dirname, "public", "task.html")));
 app.get("/miniapp/pay", (req, res) => res.sendFile(path.join(__dirname, "public", "pay.html")));
 app.get("/miniapp/profile", (req, res) => res.sendFile(path.join(__dirname, "public", "profile.html")));
 app.get("/miniapp/admin", (req, res) => res.sendFile(path.join(__dirname, "public", "admin.html")));
 app.get("/miniapp/history", (req, res) => res.sendFile(path.join(__dirname, "public", "history.html")));
 
+// ============================================================
+// 🔐 MINI APP AUTH — Telegram initData verification (HMAC-SHA256)
+// The shared frontend script (public/miniapp.js) sends the signed
+// initData on every API call. When present it is verified here and
+// the user id it contains is trusted. Legacy callers without
+// initData still work (plain-browser preview / older clients),
+// unless MINIAPP_STRICT_AUTH=true is set in the environment.
+// ============================================================
+function verifyTelegramInitData(initData) {
+  try {
+    if (!initData || typeof initData !== "string") return null;
+    var params = new URLSearchParams(initData);
+    var hash = params.get("hash");
+    if (!hash) return null;
+    params.delete("hash");
+    var pairs = [];
+    params.forEach(function(value, key) { pairs.push(key + "=" + value); });
+    pairs.sort();
+    var dataCheckString = pairs.join("\n");
+    var secretKey = crypto.createHmac("sha256", "WebAppData").update(BOT_TOKEN).digest();
+    var computed = crypto.createHmac("sha256", secretKey).update(dataCheckString).digest("hex");
+    var bufA = Buffer.from(computed, "utf8");
+    var bufB = Buffer.from(hash, "utf8");
+    if (bufA.length !== bufB.length || !crypto.timingSafeEqual(bufA, bufB)) return null;
+    var authDate = parseInt(params.get("auth_date") || "0", 10);
+    if (authDate > 0 && (Date.now() / 1000 - authDate) > 86400) return null;
+    var userJson = params.get("user");
+    if (!userJson) return null;
+    return JSON.parse(userJson);
+  } catch (e) { return null; }
+}
+
+function getVerifiedUserId(req) {
+  try {
+    var raw = req.headers["x-telegram-init-data"];
+    if (!raw) return null;
+    var user = verifyTelegramInitData(raw);
+    return user && user.id ? parseInt(user.id, 10) : null;
+  } catch (e) { return null; }
+}
+
+function parseMiniAppUserId(value) {
+  var n = parseInt(value, 10);
+  return isNaN(n) || n <= 0 ? null : n;
+}
+
+// Returns false (and sends an error response) when the signed
+// Telegram user does not match the claimed user id.
+function assertMiniAppOwnership(req, res, claimedUserId) {
+  if (req.headers["x-telegram-init-data"]) {
+    var verifiedId = getVerifiedUserId(req);
+    if (!verifiedId) { res.status(401).json({ success: false, error: "Invalid Telegram session" }); return false; }
+    if (claimedUserId != null && verifiedId !== claimedUserId) { res.status(403).json({ success: false, error: "User mismatch" }); return false; }
+  } else if (process.env.MINIAPP_STRICT_AUTH === "true") {
+    res.status(401).json({ success: false, error: "Telegram session required" });
+    return false;
+  }
+  return true;
+}
+
+async function resolveMiniAppAdminId(req) {
+  try {
+    if (req.headers["x-telegram-init-data"] && !getVerifiedUserId(req)) return null;
+    var candidates = [];
+    var verifiedId = getVerifiedUserId(req);
+    if (verifiedId) candidates.push(verifiedId);
+    var headerId = parseMiniAppUserId(req.headers["x-user-id"]);
+    if (headerId) candidates.push(headerId);
+    var body = req.body || {};
+    if (body.requesterId != null) candidates.push(parseMiniAppUserId(body.requesterId));
+    if (body.adminId != null) candidates.push(parseMiniAppUserId(body.adminId));
+    if (req.query && req.query.adminId != null) candidates.push(parseMiniAppUserId(req.query.adminId));
+    if (req.__adminBodyUserId) { var bodyUserId = parseMiniAppUserId(body.userId); if (bodyUserId) candidates.push(bodyUserId); }
+    for (var i = 0; i < candidates.length; i++) {
+      if (candidates[i] && (await isAdmin(candidates[i]))) return candidates[i];
+    }
+    return null;
+  } catch (e) { return null; }
+}
+
+async function requireMiniAppAdmin(req, res) {
+  if (req.headers["x-telegram-init-data"] && !getVerifiedUserId(req)) {
+    res.status(401).json({ success: false, error: "Invalid Telegram session" });
+    return null;
+  }
+  if (!req.headers["x-telegram-init-data"] && process.env.MINIAPP_STRICT_AUTH === "true") {
+    res.status(401).json({ success: false, error: "Telegram session required" });
+    return null;
+  }
+  var adminId = await resolveMiniAppAdminId(req);
+  if (!adminId) { res.status(403).json({ success: false, error: "Admin access required" }); return null; }
+  return adminId;
+}
+
+// ============================================================
+// 🧰 MINI APP HELPERS
+// ============================================================
+async function getUserPhotoUrl(userId) {
+  try {
+    var photos = await bot.api.getUserProfilePhotos(userId, { limit: 1 });
+    if (!photos || photos.total_count === 0 || !photos.photos || !photos.photos[0] || !photos.photos[0][0]) return null;
+    var file = await bot.api.getFile(photos.photos[0][0].file_id);
+    return "https://api.telegram.org/file/bot" + BOT_TOKEN + "/" + file.file_path;
+  } catch (e) { return null; }
+}
+
+var botPhotoCache = { url: null, at: 0 };
+async function getBotPhotoUrl() {
+  if (botPhotoCache.url && Date.now() - botPhotoCache.at < 10 * 60 * 1000) return botPhotoCache.url;
+  try {
+    var botId = bot.botInfo && bot.botInfo.id ? bot.botInfo.id : null;
+    if (!botId) return null;
+    var url = await getUserPhotoUrl(botId);
+    if (url) botPhotoCache = { url: url, at: Date.now() };
+    return url;
+  } catch (e) { return null; }
+}
+
+function getLinkedInfo(user) {
+  if (user.walletNumber) return "Wallet: " + user.walletNumber;
+  if (user.walletAccount && user.walletAccount !== "Not Set") return "Wallet: " + user.walletAccount;
+  if (user.upiId && user.upiId !== "Not Set") return "UPI: " + user.upiId;
+  if (user.bankAccNo && user.bankAccNo !== "Not Set") return "Bank: " + user.bankAccNo;
+  return "Not Linked";
+}
+
+async function getAddFundEnabled() {
+  var v = await getConfig("add_fund_enabled", "__unset__");
+  if (v === "__unset__" || v === undefined || v === null) v = await getConfig("deposit_enabled", false);
+  return v === true;
+}
+
+async function buildMiniAppSettings(adminView) {
+  var qpTaxPercent = Number(await getConfig("quick_pay_tax_percent", 0)) || 0;
+  var qpTaxEnabledCfg = await getConfig("quick_pay_tax_enabled", "__unset__");
+  var settings = {
+    min_withdraw: Number(await getConfig("min_withdraw", 0)) || 0,
+    max_withdraw: Number(await getConfig("max_withdraw", 0)) || 0,
+    tax_percent: Number(await getConfig("tax_percent", 0)) || 0,
+    auto_upi_min: Number(await getConfig("auto_upi_min", 5)) || 5,
+    auto_upi_max: Number(await getConfig("auto_upi_max", 200)) || 200,
+    auto_upi_id: (await getConfig("auto_upi_id", "")) || "",
+    add_fund_enabled: await getAddFundEnabled(),
+    deposit_enabled: await getAddFundEnabled(),
+    withdraw_enabled: (await getConfig("withdraw_enabled", true)) !== false,
+    quick_pay_tax_enabled: qpTaxEnabledCfg === "__unset__" ? qpTaxPercent > 0 : qpTaxEnabledCfg === true,
+    quick_pay_tax_percent: qpTaxPercent,
+    support_username: await getConfig("support_username", "Not Set")
+  };
+  if (adminView) {
+    settings.auto_upi_verify = (await getConfig("auto_upi_verify", false)) === true;
+    settings.deposit_message = await getConfig("deposit_message", "Deposit is currently unavailable. Please contact support.");
+    settings.bot_active = (await getConfig("bot_active", true)) !== false;
+    settings.bot_status = await getConfig("bot_status", "active");
+    settings.quick_pay_enabled = (await getConfig("quick_pay_enabled", true)) !== false;
+    settings.payout_channel = await getConfig("payout_channel", "Not Set");
+    settings.verification_enabled = (await getConfig("verification_enabled", false)) === true;
+    settings.owner_id = await getConfig("owner_id", MAIN_OWNER_ID);
+  }
+  return settings;
+}
+
+var MINIAPP_SETTING_KEYS = ["min_withdraw", "max_withdraw", "tax_percent", "auto_upi_min", "auto_upi_max", "auto_upi_id", "auto_upi_verify", "add_fund_enabled", "deposit_enabled", "deposit_message", "withdraw_enabled", "bot_active", "bot_status", "quick_pay_enabled", "quick_pay_tax_enabled", "quick_pay_tax_percent", "quick_pay_unlimited", "quick_pay_negative_balance", "support_username", "payout_channel", "verification_enabled", "app_logo", "bot_username", "btn_home", "btn_task", "btn_pay", "btn_profile", "force_join_enabled", "new_user_notif", "show_mode", "miniapp_url"];
+var MINIAPP_NUMERIC_SETTING_KEYS = ["min_withdraw", "max_withdraw", "tax_percent", "auto_upi_min", "auto_upi_max", "quick_pay_tax_percent"];
+
+async function computeMiniAppWithdrawTax(amount, ws) {
+  var tax = calculateFixedTax(amount, ws ? ws.taxSlabs : []);
+  if (tax <= 0 && ws && Number(ws.taxPercent) > 0) tax = (amount * Number(ws.taxPercent)) / 100;
+  if (tax <= 0) {
+    var globalTaxPercent = Number(await getConfig("tax_percent", 0)) || 0;
+    if (globalTaxPercent > 0) tax = (amount * globalTaxPercent) / 100;
+  }
+  tax = Math.round(tax * 100) / 100;
+  if (tax > amount) tax = amount;
+  if (tax < 0) tax = 0;
+  return tax;
+}
+
+async function getMiniAppWithdrawLimits(ws) {
+  var minW = ws && Number(ws.minAmount) > 0 ? Number(ws.minAmount) : (Number(await getConfig("min_withdraw", 0)) || 0);
+  var maxW = ws && Number(ws.maxAmount) > 0 ? Number(ws.maxAmount) : (Number(await getConfig("max_withdraw", 0)) || 0);
+  return { minW: minW, maxW: maxW };
+}
+
+function getWithdrawDetailsForMethod(user, methodKey) {
+  if (methodKey === "upi") return user.upiId || "";
+  if (methodKey === "bank") return (user.bankAccNo && user.bankAccNo !== "Not Set") ? (user.bankAccNo + ", " + (user.bankIfsc || "")) : "";
+  if (methodKey === "wallet") return user.walletNumber || user.walletAccount || "";
+  if (methodKey === "amazon") return user.amazonEmail || "";
+  if (methodKey === "redeem") return user.redeemCodeAddr || "";
+  return "";
+}
+
+function getServerBaseUrl() {
+  var url = process.env.RENDER_EXTERNAL_URL || "";
+  if (!url) return "http://localhost:" + PORT;
+  if (url.indexOf("http") !== 0) url = "https://" + url;
+  return url.replace(/\/+$/, "");
+}
+
+// ============================================================
+// 📱 MINI APP APIs — USER
+// ============================================================
 app.get("/miniapp/api/user/:userId", async (req, res) => {
   try {
-    var uid = parseInt(req.params.userId, 10);
+    var uid = parseMiniAppUserId(req.params.userId);
+    if (!uid) return res.json({ success: false, error: "User not found" });
+    if (!assertMiniAppOwnership(req, res, uid)) return;
     var user = await User.findOne({ userId: uid }).lean();
     if (!user) return res.json({ success: false, error: "User not found" });
+    user.linkedInfo = getLinkedInfo(user);
+    user.joined = user.createdAt;
+    user.totalTasks = await TaskSubmission.countDocuments({ userId: uid, status: "Approved" }).catch(() => 0);
+    user.totalReferrals = 0;
+    user.referredBy = user.referredBy || null;
     res.json({ success: true, user: user });
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
 
+async function miniAppUserHistory(req, res) {
+  try {
+    var uid = parseMiniAppUserId(req.params.userId);
+    if (!uid) return res.json({ success: false, error: "User not found" });
+    if (!assertMiniAppOwnership(req, res, uid)) return;
+    var limit = parseInt(req.query.limit || "50", 10);
+    if (isNaN(limit) || limit < 1) limit = 50;
+    if (limit > 200) limit = 200;
+    var history = await BalanceHistory.find({ userId: uid }).sort({ createdAt: -1 }).limit(limit).lean();
+    history.forEach(function(h) { h.status = "success"; });
+    res.json({ success: true, history: history });
+  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+}
+app.get("/miniapp/api/user/:userId/history", miniAppUserHistory);
+app.get("/miniapp/api/user-history/:userId", miniAppUserHistory);
+
 app.get("/miniapp/api/config", async (req, res) => {
   try {
-    var config = { appLogo: await getConfig("app_logo", "Task Earn Bot"), botUsername: await getConfig("bot_username", ""), minWithdraw: await getConfig("min_withdraw", 10), maxWithdraw: await getConfig("max_withdraw", 10000), supportUsername: await getConfig("support_username", "Not Set"), ownerId: await getConfig("owner_id", MAIN_OWNER_ID) };
+    var cfgMin = Number(await getConfig("min_withdraw", 0)) || 0;
+    var cfgMax = Number(await getConfig("max_withdraw", 0)) || 0;
+    var config = {
+      appLogo: await getConfig("app_logo", "Task Earn Bot"),
+      appName: await getConfig("app_logo", "Task Earn Bot"),
+      botUsername: (await getConfig("bot_username", "")) || (bot.botInfo ? bot.botInfo.username : ""),
+      minWithdraw: cfgMin > 0 ? cfgMin : 10,
+      maxWithdraw: cfgMax > 0 ? cfgMax : 10000,
+      supportUsername: await getConfig("support_username", "Not Set"),
+      ownerId: await getConfig("owner_id", MAIN_OWNER_ID),
+      addFundEnabled: await getAddFundEnabled(),
+      withdrawEnabled: (await getConfig("withdraw_enabled", true)) !== false,
+      btn_home: await getConfig("btn_home", "HOME"),
+      btn_task: await getConfig("btn_task", "TASK"),
+      btn_pay: await getConfig("btn_pay", "PAY"),
+      btn_profile: await getConfig("btn_profile", "PROFILE")
+    };
     res.json({ success: true, config: config });
   } catch (e) { res.json({ success: false, error: e.message }); }
 });
 
 app.get("/miniapp/api/tasks", async (req, res) => {
-  try { var tasks = await Task.find({ isActive: { $ne: false }, isComplete: true }).lean(); res.json({ success: true, tasks: tasks }); }
-  catch (e) { res.status(500).json({ success: false, error: e.message }); }
+  try {
+    var tasks = await Task.find({ isActive: { $ne: false }, isComplete: true }).sort({ createdAt: -1 }).lean();
+    res.json({ success: true, tasks: tasks });
+  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
 
 app.get("/miniapp/api/is-admin/:userId", async (req, res) => {
-  try { var uid = parseInt(req.params.userId, 10); res.json({ success: true, isAdmin: await isAdmin(uid), isOwner: await isOwner(uid) }); }
-  catch (e) { res.json({ success: false, isAdmin: false }); }
+  try {
+    var uid = parseMiniAppUserId(req.params.userId);
+    if (!uid) return res.json({ success: false, isAdmin: false, isOwner: false });
+    res.json({ success: true, isAdmin: await isAdmin(uid), isOwner: await isOwner(uid) });
+  } catch (e) { res.json({ success: false, isAdmin: false }); }
+});
+
+app.get("/miniapp/api/profile-photo/:userId", async (req, res) => {
+  try {
+    var uid = parseMiniAppUserId(req.params.userId);
+    if (!uid) return res.json({ success: false });
+    if (!assertMiniAppOwnership(req, res, uid)) return;
+    var photoUrl = await getUserPhotoUrl(uid);
+    if (!photoUrl) return res.json({ success: false });
+    res.json({ success: true, photoUrl: photoUrl });
+  } catch (e) { res.json({ success: false }); }
+});
+
+app.get("/miniapp/api/payment-methods/:userId", async (req, res) => {
+  try {
+    var uid = parseMiniAppUserId(req.params.userId);
+    if (!uid) return res.json({ success: false, error: "User not found" });
+    if (!assertMiniAppOwnership(req, res, uid)) return;
+    var user = await User.findOne({ userId: uid }).lean();
+    if (!user) return res.json({ success: false, error: "User not found" });
+    var methods = [
+      { name: "Wallet", icon: "👛", value: user.walletNumber || user.walletAccount || "Not Set" },
+      { name: "UPI", icon: "⚡", value: user.upiId || "Not Set" },
+      { name: "Bank", icon: "🏦", value: (user.bankAccNo && user.bankAccNo !== "Not Set") ? (user.bankAccNo + " (" + (user.bankIfsc || "") + ")") : "Not Set" },
+      { name: "Amazon", icon: "📧", value: user.amazonEmail || "Not Set" },
+      { name: "Redeem Code", icon: "🎁", value: user.redeemCodeAddr || "Not Set" }
+    ];
+    res.json({ success: true, methods: methods });
+  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+});
+
+app.get("/miniapp/api/check-user/:userId", async (req, res) => {
+  try {
+    var uid = parseMiniAppUserId(req.params.userId);
+    if (!uid) return res.json({ success: false, error: "User not found" });
+    var user = await User.findOne({ userId: uid }).lean();
+    if (!user) return res.json({ success: false, error: "User not found" });
+    var photoUrl = await getUserPhotoUrl(uid);
+    res.json({
+      success: true,
+      user: { userId: user.userId, firstName: user.firstName || "", username: user.username || "", balance: user.balance || 0, photoUrl: photoUrl }
+    });
+  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+});
+
+app.get("/miniapp/api/total-balance", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var agg = await User.aggregate([{ $group: { _id: null, totalBalance: { $sum: "$balance" }, totalUsers: { $sum: 1 } } }]);
+    var row = agg && agg[0] ? agg[0] : { totalBalance: 0, totalUsers: 0 };
+    res.json({ success: true, totalBalance: row.totalBalance || 0, totalUsers: row.totalUsers || 0 });
+  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+});
+
+// ============================================================
+// 📱 MINI APP APIs — SETTINGS & GATEWAYS (read)
+// ============================================================
+app.get("/miniapp/api/admin/settings", async (req, res) => {
+  try {
+    var adminId = await resolveMiniAppAdminId(req);
+    var settings = await buildMiniAppSettings(!!adminId);
+    res.json({ success: true, settings: settings });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.get("/miniapp/api/gateways", async (req, res) => {
+  try {
+    var adminId = await resolveMiniAppAdminId(req);
+    var gateways = await Gateway.find({}).sort({ createdAt: -1 }).lean();
+    var safeGateways = gateways.map(function(gw) {
+      var item = { name: gw.name, isActive: gw.isActive !== false, minAmount: gw.minAmount || 0, maxAmount: gw.maxAmount || 0, taxPercent: gw.taxPercent || 0 };
+      if (adminId) { item.url = gw.url || ""; item.url_template = gw.url_template || ""; }
+      return item;
+    });
+    res.json({ success: true, gateways: safeGateways });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.get("/miniapp/api/upi-settings", async (req, res) => {
+  try {
+    var settings = await buildMiniAppSettings(false);
+    res.json({
+      success: true,
+      min: settings.auto_upi_min,
+      max: settings.auto_upi_max,
+      upiId: settings.auto_upi_id || "",
+      enabled: settings.add_fund_enabled
+    });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+// ============================================================
+// 📱 MINI APP APIs — USER ACTIONS
+// ============================================================
+app.post("/miniapp/api/update-payment", async (req, res) => {
+  try {
+    var body = req.body || {};
+    var uid = parseMiniAppUserId(body.userId);
+    if (!uid) return res.json({ success: false, error: "Invalid user" });
+    if (!assertMiniAppOwnership(req, res, uid)) return;
+    var field = String(body.field || "");
+    var value = String(body.value == null ? "" : body.value).trim();
+    var allowed = ["walletAccount", "walletNumber", "upiId", "bankAccNo", "bankIfsc", "amazonEmail", "redeemCodeAddr"];
+    if (allowed.indexOf(field) < 0) return res.json({ success: false, error: "Invalid field" });
+    if (value.length > 200) return res.json({ success: false, error: "Value too long" });
+    if (field === "upiId" && value && value.indexOf("@") < 0) return res.json({ success: false, error: "Invalid UPI ID" });
+    if (field === "bankAccNo" && value && !/^\d{6,20}$/.test(value)) return res.json({ success: false, error: "Invalid bank account number" });
+    if (field === "bankIfsc" && value && !/^[A-Za-z]{4}0[A-Za-z0-9]{6}$/.test(value.toUpperCase())) return res.json({ success: false, error: "Invalid IFSC code" });
+    var update = {};
+    update[field] = value;
+    if (field === "walletAccount") update.walletNumber = value;
+    if (field === "walletNumber") update.walletAccount = value;
+    await User.findOneAndUpdate({ userId: uid }, update);
+    res.json({ success: true, message: "Updated!" });
+  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/withdraw", async (req, res) => {
+  try {
+    var body = req.body || {};
+    var uid = parseMiniAppUserId(body.userId);
+    var amt = parseFloat(body.amount);
+    var methodKey = String(body.method || "").trim().toLowerCase();
+    if (!uid) return res.json({ success: false, error: "Invalid user" });
+    if (!assertMiniAppOwnership(req, res, uid)) return;
+    var methodMap = { upi: "upi", bank: "bank", wallet: "wallet", amazon: "amazon", redeem: "redeem" };
+    var mappedKey = methodMap[methodKey];
+    if (!mappedKey) return res.json({ success: false, error: "Invalid method" });
+    var withdrawEnabled = await getConfig("withdraw_enabled", true);
+    if (withdrawEnabled === false && !(await isAdmin(uid))) return res.json({ success: false, error: "Withdrawals are currently disabled" });
+    var user = await User.findOne({ userId: uid });
+    if (!user) return res.json({ success: false, error: "User not found" });
+    if (user.isBanned) return res.json({ success: false, error: "You are banned from using this bot." });
+    if (isNaN(amt) || amt <= 0) return res.json({ success: false, error: "Invalid amount" });
+    var ws = null;
+    if (["upi", "bank", "amazon", "redeem"].indexOf(mappedKey) >= 0) ws = await WithdrawSettings.findOne({ method: mappedKey }).lean();
+    if (ws && ws.isActive === false) return res.json({ success: false, error: mappedKey.toUpperCase() + " withdrawals are disabled" });
+    var limits = await getMiniAppWithdrawLimits(ws);
+    if (limits.minW > 0 && amt < limits.minW) return res.json({ success: false, error: "Minimum withdrawal is " + RUPEE + limits.minW });
+    if (limits.maxW > 0 && amt > limits.maxW) return res.json({ success: false, error: "Maximum withdrawal is " + RUPEE + limits.maxW });
+    if ((user.balance || 0) < amt) return res.json({ success: false, error: "Insufficient balance" });
+    var details = getWithdrawDetailsForMethod(user, mappedKey);
+    if (!details || details === "Not Set" || details.indexOf("Not Set") >= 0) return res.json({ success: false, error: mappedKey.toUpperCase() + " not linked!" });
+    var methodLabel = mappedKey.toUpperCase();
+    var taxAmount = await computeMiniAppWithdrawTax(amt, ws);
+    var txnNumber = generateTxnNumber();
+    var paymentRef = generatePaymentRef();
+    var result = await atomicWithdraw(uid, amt, taxAmount, methodLabel, details, txnNumber, paymentRef, false, "", "");
+    if (!result) return res.json({ success: false, error: "Insufficient balance" });
+    var updatedUser = await User.findOne({ userId: uid }).lean();
+    var netAmount = Math.round((amt - taxAmount) * 100) / 100;
+    var payoutChannel = await getMethodPayoutChannel(mappedKey, ws);
+    if (payoutChannel && payoutChannel !== "Not Set") {
+      var adminKb = { inline_keyboard: [[{ text: "✅ Approve", callback_data: "wd_app_" + result.withdrawalId, style: "success" }, { text: "🚫 Reject", callback_data: "wd_rej_" + result.withdrawalId, style: "danger" }]] };
+      try {
+        await bot.api.sendMessage(payoutChannel, buildPayoutChannelMessage(methodLabel, result.userWithdrawalCount, uid, amt, netAmount, halfMaskDetails(methodLabel, details), paymentRef, "Pending"), { parse_mode: "HTML", reply_markup: adminKb, disable_web_page_preview: true }).catch(() => { });
+      } catch (e) { }
+    }
+    res.json({ success: true, withdrawalId: result.withdrawalId, amount: amt, taxAmount: taxAmount, netAmount: netAmount, newBalance: updatedUser ? updatedUser.balance : result.newBalance, status: "Pending", message: "Withdrawal of " + RUPEE + amt + " submitted!" });
+  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/quick-pay", async (req, res) => {
+  try {
+    var body = req.body || {};
+    var sId = parseMiniAppUserId(body.senderId);
+    var rId = parseMiniAppUserId(body.receiverId);
+    var amt = parseFloat(body.amount);
+    if (!sId || !rId) return res.json({ success: false, error: "Invalid user" });
+    if (!assertMiniAppOwnership(req, res, sId)) return;
+    if (sId === rId) return res.json({ success: false, error: "Cannot send to yourself!" });
+    if (isNaN(amt) || amt <= 0) return res.json({ success: false, error: "Invalid amount" });
+    var qpEnabled = await getConfig("quick_pay_enabled", true);
+    if (qpEnabled === false && !(await isAdmin(sId))) return res.json({ success: false, error: "Quick Pay is currently disabled" });
+    var sender = await User.findOne({ userId: sId });
+    var receiver = await User.findOne({ userId: rId });
+    if (!sender) return res.json({ success: false, error: "Sender not found" });
+    if (!receiver) return res.json({ success: false, error: "Receiver not found" });
+    if (sender.isBanned) return res.json({ success: false, error: "You are banned from using this bot." });
+    var privileged = (await isAdmin(sId)) || (await isWhitelisted(sId));
+    var unlimited = await getConfig("quick_pay_unlimited", true);
+    var negativeAllowed = await getConfig("quick_pay_negative_balance", false);
+    var skipBalance = privileged && unlimited !== false;
+    if (!skipBalance && negativeAllowed !== true && (sender.balance || 0) < amt) return res.json({ success: false, error: "Insufficient balance" });
+    var taxPercent = Number(await getConfig("quick_pay_tax_percent", 0)) || 0;
+    var taxAmount = taxPercent > 0 ? Math.round(((amt * taxPercent) / 100) * 100) / 100 : 0;
+    var receivedAmount = Math.round((amt - taxAmount) * 100) / 100;
+    if (!skipBalance) {
+      sender.balance -= amt;
+      await sender.save();
+      await logBalanceHistory(sId, "Quick Pay to " + rId + " (MiniApp)", -amt);
+    } else {
+      await logBalanceHistory(sId, "Admin Quick Pay to " + rId + " (MiniApp) - Unlimited", 0);
+    }
+    receiver.balance = (receiver.balance || 0) + receivedAmount;
+    await receiver.save();
+    await logBalanceHistory(rId, "Quick Pay from " + sId + " (MiniApp)", receivedAmount);
+    if (taxAmount > 0) {
+      var ownerId = await getConfig("owner_id", MAIN_OWNER_ID);
+      await User.findOneAndUpdate({ userId: ownerId }, { $inc: { balance: taxAmount } });
+      await logBalanceHistory(ownerId, "Quick Pay Tax from " + sId + " (MiniApp)", taxAmount);
+    }
+    try {
+      var senderLink = '<a href="tg://user?id=' + sId + '">' + escapeHtml(sender.firstName || "User") + "</a>";
+      await bot.api.sendMessage(rId, "💸 " + toSmallCaps("You Received") + " " + RUPEE + receivedAmount.toFixed(2) + " " + toSmallCaps("From") + " " + senderLink, { parse_mode: "HTML", link_preview_options: { is_disabled: true } }).catch(() => { });
+    } catch (e) { }
+    res.json({ success: true, message: "Payment sent!", newBalance: skipBalance ? sender.balance : sender.balance, taxAmount: taxAmount, receivedAmount: receivedAmount });
+  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+});
+
+async function getMiniAppTaskAlertTarget(task) {
+  if (task && task.alertChannel && task.alertChannel !== "Not Set") return task.alertChannel;
+  var defaultChannel = await getConfig("default_task_alert_channel", "Not Set");
+  if (defaultChannel && defaultChannel !== "Not Set") return defaultChannel;
+  return await getConfig("owner_id", MAIN_OWNER_ID);
+}
+
+async function checkMiniAppTaskSubmission(taskId, uid) {
+  var task = await Task.findOne({ taskId: taskId }).lean();
+  if (!task || task.isActive === false || task.isComplete !== true) return { error: "Task not found" };
+  if (task.expiresAt && new Date(task.expiresAt) <= new Date()) return { error: "Task expired" };
+  if (task.completedUsers && task.completedUsers.indexOf(uid) >= 0) return { error: "Task already completed" };
+  var existing = await TaskSubmission.findOne({ taskId: taskId, userId: uid, status: "Pending" }).lean();
+  if (existing) return { error: "Submission already pending approval" };
+  return { task: task };
+}
+
+app.post("/miniapp/api/submit-task", async (req, res) => {
+  try {
+    var body = req.body || {};
+    var uid = parseMiniAppUserId(body.userId);
+    var taskId = String(body.taskId || "");
+    if (!uid) return res.json({ success: false, error: "Invalid user" });
+    if (!assertMiniAppOwnership(req, res, uid)) return;
+    var check = await checkMiniAppTaskSubmission(taskId, uid);
+    if (check.error) return res.json({ success: false, error: check.error });
+    var task = check.task;
+    var base64 = String(body.photoBase64 || "").replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
+    var buffer = null;
+    try { buffer = Buffer.from(base64, "base64"); } catch (e) { }
+    if (!buffer || buffer.length < 100) return res.json({ success: false, error: "Invalid screenshot" });
+    if (buffer.length > 8 * 1024 * 1024) return res.json({ success: false, error: "Screenshot too large" });
+    var user = await User.findOne({ userId: uid }).lean();
+    var userName = (user && user.firstName) || "User";
+    var submissionId = Math.floor(100000 + Math.random() * 900000).toString() + Date.now().toString().slice(-4);
+    var target = await getMiniAppTaskAlertTarget(task);
+    var caption = "<b>NEW TASK SUBMISSION</b> (Mini App)\n\nUser: " + escapeHtml(userName) + " (" + uid + ")\nTask: " + escapeHtml(task.title) + "\nReward: " + RUPEE + task.reward + "\nSubmission: " + submissionId;
+    var kb = { inline_keyboard: [[{ text: "Approve ✅", callback_data: "task_app_" + submissionId, style: "success" }, { text: "Reject ❌", callback_data: "task_rej_" + submissionId, style: "danger" }]] };
+    var sent = null;
+    try { sent = await bot.api.sendPhoto(target, new InputFile(buffer, "task-screenshot.jpg"), { caption: caption, parse_mode: "HTML", reply_markup: kb }); } catch (e) { }
+    if (!sent) {
+      var ownerId = await getConfig("owner_id", MAIN_OWNER_ID);
+      if (String(target) !== String(ownerId)) {
+        try { sent = await bot.api.sendPhoto(ownerId, new InputFile(buffer, "task-screenshot.jpg"), { caption: caption, parse_mode: "HTML", reply_markup: kb }); } catch (e) { }
+      }
+    }
+    if (!sent || !sent.photo || !sent.photo.length) return res.json({ success: false, error: "Failed to submit screenshot. Please try again from the bot." });
+    var photoFileId = sent.photo[sent.photo.length - 1].file_id;
+    await TaskSubmission.create({ submissionId: submissionId, userId: uid, userName: userName, taskId: task.taskId, taskTitle: task.title, reward: task.reward, photoFileId: photoFileId, status: "Pending" });
+    res.json({ success: true, submissionId: submissionId, message: "Submitted!" });
+  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/submit-refer", async (req, res) => {
+  try {
+    var body = req.body || {};
+    var uid = parseMiniAppUserId(body.userId);
+    var taskId = String(body.taskId || "");
+    var referValue = String(body.referValue || "").trim();
+    if (!uid) return res.json({ success: false, error: "Invalid user" });
+    if (!assertMiniAppOwnership(req, res, uid)) return;
+    if (!referValue) return res.json({ success: false, error: "Enter refer link or ID" });
+    if (referValue.length > 500) return res.json({ success: false, error: "Refer value too long" });
+    var check = await checkMiniAppTaskSubmission(taskId, uid);
+    if (check.error) return res.json({ success: false, error: check.error });
+    var task = check.task;
+    var user = await User.findOne({ userId: uid }).lean();
+    var userName = (user && user.firstName) || "User";
+    var submissionId = Math.floor(100000 + Math.random() * 900000).toString() + Date.now().toString().slice(-4);
+    await TaskSubmission.create({ submissionId: submissionId, userId: uid, userName: userName, taskId: task.taskId, taskTitle: task.title, reward: task.reward, photoFileId: "REFER:" + referValue, status: "Pending" });
+    var target = await getMiniAppTaskAlertTarget(task);
+    var msgText = "<b>NEW REFER SUBMISSION</b> (Mini App)\n\nUser: " + escapeHtml(userName) + " (" + uid + ")\nTask: " + escapeHtml(task.title) + "\nReward: " + RUPEE + task.reward + "\nRefer: <code>" + escapeHtml(referValue) + "</code>";
+    var kb = { inline_keyboard: [[{ text: "Approve ✅", callback_data: "task_app_" + submissionId, style: "success" }, { text: "Reject ❌", callback_data: "task_rej_" + submissionId, style: "danger" }]] };
+    try { await bot.api.sendMessage(target, msgText, { parse_mode: "HTML", reply_markup: kb }).catch(() => { }); } catch (e) { }
+    res.json({ success: true, submissionId: submissionId, message: "Refer submitted!" });
+  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/gift/redeem", async (req, res) => {
+  try {
+    var body = req.body || {};
+    var uid = parseMiniAppUserId(body.userId);
+    var code = String(body.code || "").trim();
+    if (!uid) return res.json({ success: false, error: "Invalid user" });
+    if (!assertMiniAppOwnership(req, res, uid)) return;
+    if (!code) return res.json({ success: false, error: "Enter a gift code" });
+    var gift = await GiftCode.findOneAndUpdate({ code: code, type: "redeem", usedUsers: { $ne: uid }, $expr: { $lt: [{ $size: "$usedUsers" }, "$maxUses"] } }, { $push: { usedUsers: uid } }, { new: true });
+    if (!gift) return res.json({ success: false, error: "Invalid or expired gift code" });
+    var user = await getUser(uid);
+    user.balance = (user.balance || 0) + gift.amount;
+    await user.save();
+    await logBalanceHistory(uid, "Gift Redeemed (" + gift.code + ") (MiniApp)", gift.amount);
+    res.json({ success: true, amount: gift.amount, newBalance: user.balance, message: "Gift redeemed!" });
+  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/upi/verify", async (req, res) => {
+  try {
+    var body = req.body || {};
+    var uid = parseMiniAppUserId(body.userId);
+    var amt = parseFloat(body.amount);
+    var cleanUtr = String(body.utr || "").trim();
+    var payUpiId = String(body.upiId || "").trim();
+    if (!uid) return res.json({ success: false, error: "Invalid user" });
+    if (!assertMiniAppOwnership(req, res, uid)) return;
+    if (!(await getAddFundEnabled())) return res.json({ success: false, error: "Deposit is currently unavailable. Please contact support." });
+    var minAmt = Number(await getConfig("auto_upi_min", 5)) || 5;
+    var maxAmt = Number(await getConfig("auto_upi_max", 200)) || 200;
+    if (isNaN(amt) || amt < minAmt || amt > maxAmt) return res.json({ success: false, error: "Amount must be " + RUPEE + minAmt + "-" + RUPEE + maxAmt });
+    if (!cleanUtr || !/^[0-9A-Za-z]{8,}$/.test(cleanUtr)) return res.json({ success: false, error: "Invalid UTR" });
+    var existing = await UPIPayment.findOne({ utr: cleanUtr, status: { $in: ["Pending", "Approved"] } }).lean();
+    if (existing) return res.json({ success: false, error: "UTR already used" });
+    var user = await User.findOne({ userId: uid }).lean();
+    var orderId = "ORD" + Date.now() + Math.floor(Math.random() * 1000);
+    // SECURITY: auto-credit only when an admin explicitly enables
+    // auto_upi_verify. By default deposits wait for manual approval.
+    var autoVerify = (await getConfig("auto_upi_verify", false)) === true;
+    var now = new Date();
+    var finalUpiId = payUpiId || (await getConfig("auto_upi_id", "")) || "";
+    await UPIPayment.create({
+      orderId: orderId, userId: uid, amount: amt, utr: cleanUtr, upiId: finalUpiId,
+      status: autoVerify ? "Approved" : "Pending", source: "miniapp",
+      verifiedAt: autoVerify ? now : null, approvedBy: autoVerify ? "Auto (MiniApp)" : ""
+    });
+    await AddFund.create({
+      requestId: orderId, orderId: orderId, userId: uid, userName: (user && user.firstName) || "User",
+      amount: amt, method: "UPI", proofFileId: cleanUtr, utr: cleanUtr,
+      status: autoVerify ? "Approved" : "Pending", approvedBy: autoVerify ? "Auto (MiniApp)" : "", approvedAt: autoVerify ? now : null
+    });
+    var payoutChannel = await getConfig("payout_channel", null);
+    var notifyTarget = (payoutChannel && payoutChannel !== "Not Set") ? payoutChannel : (await getConfig("owner_id", MAIN_OWNER_ID));
+    if (autoVerify) {
+      var creditedUser = await getUser(uid);
+      creditedUser.balance = (creditedUser.balance || 0) + amt;
+      await creditedUser.save();
+      await logBalanceHistory(uid, "UPI Deposit (UTR: " + cleanUtr + ") (MiniApp)", amt);
+      try {
+        await bot.api.sendMessage(notifyTarget, "💰 <b>New UPI Deposit (MiniApp)</b>\n\n<b>User:</b> " + escapeHtml((user && user.firstName) || "User") + "\n<b>ID:</b> <code>" + uid + "</code>\n<b>Amount:</b> " + RUPEE + amt.toFixed(2) + "\n<b>UTR:</b> <code>" + escapeHtml(cleanUtr) + "</code>\n<b>Status:</b> Auto-Approved\n<b>Date:</b> " + formatDateTime(now), { parse_mode: "HTML" }).catch(() => { });
+        await bot.api.sendMessage(uid, "✅ <b>Deposit Auto-Approved!</b>\n\n💰 Added: " + RUPEE + amt.toFixed(2) + "\n🔐 UTR: <code>" + escapeHtml(cleanUtr) + "</code>", { parse_mode: "HTML" }).catch(() => { });
+      } catch (e) { }
+      return res.json({ success: true, message: "Deposit approved", newBalance: creditedUser.balance, orderId: orderId, status: "Approved" });
+    }
+    var kb = { inline_keyboard: [[{ text: "✅ Approve", callback_data: "upi_app_" + orderId, style: "success" }, { text: "❌ Reject", callback_data: "upi_rej_" + orderId, style: "danger" }]] };
+    try {
+      await bot.api.sendMessage(notifyTarget, "💰 <b>UPI Deposit Request (MiniApp)</b>\n\n<b>User:</b> " + escapeHtml((user && user.firstName) || "User") + "\n<b>ID:</b> <code>" + uid + "</code>\n<b>Amount:</b> " + RUPEE + amt.toFixed(2) + "\n<b>UTR:</b> <code>" + escapeHtml(cleanUtr) + "</code>\n<b>Order:</b> <code>" + orderId + "</code>", { parse_mode: "HTML", reply_markup: kb }).catch(() => { });
+    } catch (e) { }
+    res.json({ success: true, message: "Pending admin approval", newBalance: 0, orderId: orderId, status: "Pending" });
+  } catch (e) { console.error("UPI verify error:", e.message); res.json({ success: false, error: e.message }); }
+});
+
+// ============================================================
+// 📱 MINI APP APIs — DEVICE VERIFICATION
+// ============================================================
+app.get("/miniapp/api/verify/:userId", async (req, res) => {
+  try {
+    var uid = parseMiniAppUserId(req.params.userId);
+    if (!uid) return res.json({ success: false, error: "User not found" });
+    if (!assertMiniAppOwnership(req, res, uid)) return;
+    var verifyEnabled = (await getConfig("verification_enabled", false)) === true;
+    var rec = await Verification.findOne({ userId: uid }).lean();
+    var botName = (bot.botInfo && bot.botInfo.username) ? "@" + bot.botInfo.username : (await getConfig("bot_username", ""));
+    res.json({
+      success: true,
+      verified: rec ? rec.verified === true : false,
+      verifyEnabled: verifyEnabled,
+      botName: botName || "",
+      botPhotoUrl: await getBotPhotoUrl()
+    });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/verify/submit", async (req, res) => {
+  try {
+    var body = req.body || {};
+    var uid = parseMiniAppUserId(body.userId);
+    var deviceHash = String(body.deviceHash || "").trim();
+    if (!uid) return res.json({ success: false, error: "Invalid user" });
+    if (!assertMiniAppOwnership(req, res, uid)) return;
+    var user = await getUser(uid);
+    if (!deviceHash) return res.json({ success: true, verified: false, reason: "Device info missing. Please reopen the Mini App." });
+    await Verification.findOneAndUpdate(
+      { userId: uid },
+      { $set: { deviceHash: deviceHash, verified: true, verifiedAt: new Date(), reason: "" } },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+    res.json({ success: true, verified: true });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+// ============================================================
+// 👑 MINI APP APIs — ADMIN
+// ============================================================
+app.get("/miniapp/api/admin/pending-withdrawals", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var wds = await Withdrawal.find({ status: "Pending" }).sort({ createdAt: -1 }).limit(100).lean();
+    res.json({ success: true, withdrawals: wds });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/admin/approve-wd/:id", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var wd = await Withdrawal.findOne({ withdrawalId: req.params.id });
+    if (!wd || wd.status !== "Pending") return res.json({ success: false, error: "Already processed" });
+    var processTime = new Date();
+    wd.status = "Approved";
+    if (!wd.txnNumber) wd.txnNumber = generateTxnNumber();
+    wd.approvedBy = "MiniApp Admin (" + adminId + ")";
+    wd.approvedAt = processTime;
+    await wd.save();
+    await LiveFund.findOneAndUpdate({ key: "main_fund" }, { $inc: { usedFund: wd.amount } }, { upsert: true });
+    await logAdminAction(adminId, "MiniApp Admin", "Withdrawal Approved", String(wd.withdrawalId), wd.amount, wd.userId);
+    var receiptUrl = getServerBaseUrl() + "/receipt/" + wd.withdrawalId;
+    try {
+      var hiddenDetails = "<tg-spoiler>" + escapeHtml(wd.details) + "</tg-spoiler>";
+      await bot.api.sendMessage(wd.userId, buildSuccessMessage(wd.netAmount || wd.amount, hiddenDetails, wd.txnNumber, processTime, wd.method), { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "✅ Check Status", url: receiptUrl, style: "success" }]] } }).catch(() => { });
+    } catch (e) { }
+    res.json({ success: true });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/admin/reject-wd/:id", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var wd = await Withdrawal.findOne({ withdrawalId: req.params.id });
+    if (!wd || wd.status !== "Pending") return res.json({ success: false, error: "Already processed" });
+    wd.status = "Rejected";
+    wd.approvedBy = "MiniApp Admin (" + adminId + ")";
+    wd.approvedAt = new Date();
+    await wd.save();
+    var user = await getUser(wd.userId);
+    user.balance = (user.balance || 0) + wd.amount;
+    user.withdrawnTotal = Math.max(0, (user.withdrawnTotal || 0) - wd.amount);
+    await user.save();
+    await logBalanceHistory(wd.userId, "Withdrawal Refunded (MiniApp)", wd.amount);
+    await logAdminAction(adminId, "MiniApp Admin", "Withdrawal Rejected", String(wd.withdrawalId), wd.amount, wd.userId);
+    try { await bot.api.sendMessage(wd.userId, "❌ <b>Withdrawal Rejected</b>\n\n💰 " + RUPEE + wd.amount.toFixed(2) + "\n💵 Refunded: " + RUPEE + user.balance.toFixed(2), { parse_mode: "HTML" }).catch(() => { }); } catch (e) { }
+    res.json({ success: true });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.get("/miniapp/api/admin/pending-addfunds", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var afs = await AddFund.find({ status: "Pending" }).sort({ createdAt: -1 }).limit(100).lean();
+    var knownIds = afs.map(function(a) { return a.requestId; });
+    var upis = await UPIPayment.find({ status: "Pending", orderId: { $nin: knownIds } }).sort({ createdAt: -1 }).limit(100).lean();
+    var merged = afs.slice();
+    for (var i = 0; i < upis.length; i++) {
+      var u = upis[i];
+      var ownerUser = await User.findOne({ userId: u.userId }).lean();
+      merged.push({ requestId: u.orderId, orderId: u.orderId, userId: u.userId, userName: (ownerUser && ownerUser.firstName) || "User", amount: u.amount, method: "UPI", proofFileId: u.utr || "", utr: u.utr || "", status: u.status, createdAt: u.createdAt });
+    }
+    merged.sort(function(a, b) { return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(); });
+    res.json({ success: true, addFunds: merged.slice(0, 100) });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+async function findAddFundById(id) {
+  var af = await AddFund.findOne({ requestId: id });
+  var upi = await UPIPayment.findOne({ orderId: id });
+  return { af: af, upi: upi };
+}
+
+app.post("/miniapp/api/admin/approve-af/:id", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var found = await findAddFundById(req.params.id);
+    var af = found.af, upi = found.upi;
+    if (!af && !upi) return res.json({ success: false, error: "Request not found" });
+    if ((af && af.status === "Approved") || (upi && upi.status === "Approved")) return res.json({ success: false, error: "Already processed" });
+    if ((af && af.status === "Rejected") || (upi && upi.status === "Rejected")) return res.json({ success: false, error: "Already processed" });
+    var amount = af ? af.amount : upi.amount;
+    var targetUserId = af ? af.userId : upi.userId;
+    var now = new Date();
+    var approvedTag = "MiniApp Admin (" + adminId + ")";
+    if (upi) { upi.status = "Approved"; upi.verifiedAt = now; upi.approvedBy = approvedTag; await upi.save(); }
+    if (af) { af.status = "Approved"; af.approvedBy = approvedTag; af.approvedAt = now; await af.save(); }
+    var user = await getUser(targetUserId);
+    user.balance = (user.balance || 0) + amount;
+    await user.save();
+    await logBalanceHistory(targetUserId, "Add Fund Approved (#" + req.params.id + ")", amount);
+    await logAdminAction(adminId, "MiniApp Admin", "Add Fund Approved", String(req.params.id), amount, targetUserId);
+    try { await bot.api.sendMessage(targetUserId, "✅ <b>Add Fund Approved!</b>\n\n💰 " + RUPEE + amount.toFixed(2) + " added\n💵 New Balance: " + RUPEE + user.balance.toFixed(2), { parse_mode: "HTML" }).catch(() => { }); } catch (e) { }
+    res.json({ success: true, newBalance: user.balance });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/admin/reject-af/:id", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var found2 = await findAddFundById(req.params.id);
+    var af2 = found2.af, upi2 = found2.upi;
+    if (!af2 && !upi2) return res.json({ success: false, error: "Request not found" });
+    if ((af2 && af2.status !== "Pending") || (upi2 && upi2.status !== "Pending" && upi2.status !== "Approved")) return res.json({ success: false, error: "Already processed" });
+    if (upi2 && upi2.status === "Approved") return res.json({ success: false, error: "Already approved in bot" });
+    var amount2 = af2 ? af2.amount : upi2.amount;
+    var targetUserId2 = af2 ? af2.userId : upi2.userId;
+    var approvedTag2 = "MiniApp Admin (" + adminId + ")";
+    if (upi2) { upi2.status = "Rejected"; upi2.approvedBy = approvedTag2; await upi2.save(); }
+    if (af2) { af2.status = "Rejected"; af2.approvedBy = approvedTag2; af2.approvedAt = new Date(); await af2.save(); }
+    await logAdminAction(adminId, "MiniApp Admin", "Add Fund Rejected", String(req.params.id), amount2, targetUserId2);
+    try { await bot.api.sendMessage(targetUserId2, "❌ <b>Add Fund Rejected</b>\n\n💰 " + RUPEE + amount2.toFixed(2), { parse_mode: "HTML" }).catch(() => { }); } catch (e) { }
+    res.json({ success: true });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.get("/miniapp/api/admin/pending-submissions", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var subs = await TaskSubmission.find({ status: "Pending" }).sort({ createdAt: -1 }).limit(100).lean();
+    res.json({ success: true, submissions: subs });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/admin/approve-sub/:id", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var sub = await TaskSubmission.findOne({ submissionId: req.params.id });
+    if (!sub || sub.status !== "Pending") return res.json({ success: false, error: "Already processed" });
+    sub.status = "Approved";
+    await sub.save();
+    var user = await getUser(sub.userId);
+    user.balance = (user.balance || 0) + sub.reward;
+    await user.save();
+    await logBalanceHistory(sub.userId, "Task Approved (" + sub.taskTitle + ")", sub.reward);
+    await Task.updateOne({ taskId: sub.taskId }, { $addToSet: { completedUsers: sub.userId } });
+    await logAdminAction(adminId, "MiniApp Admin", "Task Approved", sub.taskTitle, sub.reward, sub.userId);
+    try { await bot.api.sendMessage(sub.userId, "<b>Task Approved!</b>\n\nTask: " + escapeHtml(sub.taskTitle) + "\nReward: " + RUPEE + sub.reward, { parse_mode: "HTML" }).catch(() => { }); } catch (e) { }
+    res.json({ success: true, newBalance: user.balance });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/admin/reject-sub/:id", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var sub = await TaskSubmission.findOne({ submissionId: req.params.id });
+    if (!sub || sub.status !== "Pending") return res.json({ success: false, error: "Already processed" });
+    sub.status = "Rejected";
+    await sub.save();
+    await logAdminAction(adminId, "MiniApp Admin", "Task Rejected", sub.taskTitle, sub.reward, sub.userId);
+    try { await bot.api.sendMessage(sub.userId, "<b>Task Rejected</b>\n\nTask: " + escapeHtml(sub.taskTitle) + "\nReward: " + RUPEE + sub.reward, { parse_mode: "HTML" }).catch(() => { }); } catch (e) { }
+    res.json({ success: true });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.get("/miniapp/api/admin/all-users", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var users = await User.find({}).sort({ balance: -1 }).limit(200).lean();
+    users.forEach(function(u) { delete u.gatewayNumbers; });
+    res.json({ success: true, users: users });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/admin/settings/update", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var body = req.body || {};
+    var key = String(body.key || "").trim();
+    var value = body.value;
+    if (MINIAPP_SETTING_KEYS.indexOf(key) < 0) return res.json({ success: false, error: "Invalid setting key" });
+    if (MINIAPP_NUMERIC_SETTING_KEYS.indexOf(key) >= 0) {
+      value = parseFloat(value);
+      if (isNaN(value) || value < 0) return res.json({ success: false, error: "Enter a valid number" });
+      if (key === "tax_percent" && value > 50) return res.json({ success: false, error: "Tax must be 0-50%" });
+      if (key === "quick_pay_tax_percent" && value > 50) return res.json({ success: false, error: "Tax must be 0-50%" });
+    } else if (typeof value === "string") {
+      value = value.trim().slice(0, 500);
+    } else if (typeof value !== "boolean" && value !== null) {
+      value = String(value);
+    }
+    await setConfig(key, value);
+    res.json({ success: true, key: key, value: value });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/admin/save-config", async (req, res) => {
+  try {
+    req.__adminBodyUserId = true;
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var body = req.body || {};
+    var key = String(body.key || "").trim();
+    var value = typeof body.value === "string" ? body.value.trim().slice(0, 500) : body.value;
+    if (MINIAPP_SETTING_KEYS.indexOf(key) < 0) return res.json({ success: false, error: "Invalid config key" });
+    if (MINIAPP_NUMERIC_SETTING_KEYS.indexOf(key) >= 0) {
+      value = parseFloat(value);
+      if (isNaN(value) || value < 0) return res.json({ success: false, error: "Enter a valid number" });
+    }
+    await setConfig(key, value);
+    res.json({ success: true, key: key, value: value });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/admin/add-balance", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var body = req.body || {};
+    var targetId = parseMiniAppUserId(body.userId);
+    var amt = parseFloat(body.amount);
+    if (!targetId) return res.json({ success: false, error: "Enter valid User ID" });
+    if (isNaN(amt) || amt <= 0) return res.json({ success: false, error: "Enter valid amount" });
+    var user = await getUser(targetId);
+    user.balance = (user.balance || 0) + amt;
+    await user.save();
+    await logBalanceHistory(targetId, "Admin Added Balance (MiniApp)", amt);
+    await logAdminAction(adminId, "MiniApp Admin", "Balance Added", "", amt, targetId);
+    try { await bot.api.sendMessage(targetId, "💰 <b>Balance Added!</b>\n\nAmount: " + RUPEE + amt.toFixed(2) + "\nNew Balance: " + RUPEE + user.balance.toFixed(2), { parse_mode: "HTML" }).catch(() => { }); } catch (e) { }
+    res.json({ success: true, newBalance: user.balance });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/admin/remove-balance", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var body = req.body || {};
+    var targetId = parseMiniAppUserId(body.userId);
+    var amt = parseFloat(body.amount);
+    if (!targetId) return res.json({ success: false, error: "Enter valid User ID" });
+    if (isNaN(amt) || amt <= 0) return res.json({ success: false, error: "Enter valid amount" });
+    var user = await getUser(targetId);
+    user.balance = (user.balance || 0) - amt;
+    await user.save();
+    await logBalanceHistory(targetId, "Admin Removed Balance (MiniApp)", -amt);
+    await logAdminAction(adminId, "MiniApp Admin", "Balance Removed", "", amt, targetId);
+    try { await bot.api.sendMessage(targetId, "💸 <b>Balance Removed</b>\n\nAmount: " + RUPEE + amt.toFixed(2) + "\nNew Balance: " + RUPEE + user.balance.toFixed(2), { parse_mode: "HTML" }).catch(() => { }); } catch (e) { }
+    res.json({ success: true, newBalance: user.balance });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/admin/gateway/create", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var body = req.body || {};
+    var name = String(body.name || "").trim();
+    var url = String(body.url || body.url_template || "").trim();
+    if (!name) return res.json({ success: false, error: "Enter gateway name" });
+    if (!/^https?:\/\//i.test(url)) return res.json({ success: false, error: "Invalid URL" });
+    var existing = await Gateway.findOne({ name: name });
+    if (existing) {
+      existing.url = url;
+      if (body.minAmount != null) existing.minAmount = parseFloat(body.minAmount) || 0;
+      if (body.maxAmount != null) existing.maxAmount = parseFloat(body.maxAmount) || 0;
+      if (body.taxPercent != null) existing.taxPercent = parseFloat(body.taxPercent) || 0;
+      existing.updatedAt = new Date();
+      await existing.save();
+      return res.json({ success: true, message: "Gateway updated" });
+    }
+    await Gateway.create({
+      name: name, url: url, url_template: "",
+      isActive: true,
+      minAmount: parseFloat(body.minAmount) || 0,
+      maxAmount: parseFloat(body.maxAmount) || 0,
+      taxPercent: parseFloat(body.taxPercent) || 0,
+      taxSlabs: [], createdBy: adminId
+    });
+    res.json({ success: true, message: "Gateway added" });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/admin/gateway/toggle/:name", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var name = String(req.params.name || (req.body && req.body.name) || "");
+    var gw = await Gateway.findOne({ name: name });
+    if (!gw) return res.json({ success: false, error: "Gateway not found" });
+    gw.isActive = gw.isActive === false ? true : false;
+    gw.updatedAt = new Date();
+    await gw.save();
+    res.json({ success: true, isActive: gw.isActive });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/admin/gateway/delete/:name", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var name = String(req.params.name || (req.body && req.body.name) || "");
+    var deleted = await Gateway.deleteOne({ name: name });
+    if (!deleted || deleted.deletedCount === 0) return res.json({ success: false, error: "Gateway not found" });
+    res.json({ success: true });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.get("/miniapp/api/admin/list", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var ownerId = await getConfig("owner_id", MAIN_OWNER_ID);
+    var admins = [];
+    var ownerUser = await User.findOne({ userId: ownerId }).lean();
+    admins.push({ userId: ownerId, name: (ownerUser && ownerUser.firstName) || "Owner", role: "owner" });
+    var botAdmins = await BotAdmin.find({}).sort({ addedAt: -1 }).lean();
+    for (var i = 0; i < botAdmins.length; i++) {
+      var ba = botAdmins[i];
+      if (Number(ba.userId) === Number(ownerId)) continue;
+      var u = await User.findOne({ userId: ba.userId }).lean();
+      admins.push({ userId: ba.userId, name: (u && u.firstName) || "Admin", role: ba.isActive === false ? "disabled" : "admin" });
+    }
+    res.json({ success: true, admins: admins });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/admin/add", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    if (!(await isOwner(adminId))) return res.json({ success: false, error: "Only the owner can manage admins" });
+    var body = req.body || {};
+    var targetId = parseMiniAppUserId(body.userId);
+    if (!targetId) return res.json({ success: false, error: "Enter valid User ID" });
+    await BotAdmin.findOneAndUpdate(
+      { userId: targetId },
+      { $set: { isActive: true, addedBy: adminId, addedAt: new Date(), disabledAt: null, disabledBy: null } },
+      { upsert: true, setDefaultsOnInsert: true }
+    );
+    await logAdminAction(adminId, "MiniApp Admin", "Admin Added", String(targetId), 0, targetId);
+    res.json({ success: true });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/admin/remove/:id", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    if (!(await isOwner(adminId))) return res.json({ success: false, error: "Only the owner can manage admins" });
+    var targetId = parseMiniAppUserId(req.params.id);
+    if (!targetId) return res.json({ success: false, error: "Invalid admin id" });
+    var ownerId = await getConfig("owner_id", MAIN_OWNER_ID);
+    if (Number(targetId) === Number(ownerId)) return res.json({ success: false, error: "Cannot remove the owner" });
+    var deleted = await BotAdmin.deleteOne({ userId: targetId });
+    if (!deleted || deleted.deletedCount === 0) return res.json({ success: false, error: "Admin not found" });
+    await logAdminAction(adminId, "MiniApp Admin", "Admin Removed", String(targetId), 0, targetId);
+    res.json({ success: true });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/admin/task/create", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var body = req.body || {};
+    var title = String(body.title || "").trim();
+    var reward = parseFloat(body.reward);
+    var link = String(body.link || "").trim();
+    if (!title) return res.json({ success: false, error: "Enter task title" });
+    if (isNaN(reward) || reward <= 0) return res.json({ success: false, error: "Enter valid reward" });
+    var taskId = "";
+    for (var tries = 0; tries < 5; tries++) {
+      var candidate = "TASK" + Date.now().toString(36).toUpperCase() + Math.floor(Math.random() * 1000);
+      var exists = await Task.findOne({ taskId: candidate }).lean();
+      if (!exists) { taskId = candidate; break; }
+    }
+    if (!taskId) return res.json({ success: false, error: "Could not generate task id" });
+    var task = await Task.create({
+      taskId: taskId, title: title, reward: reward, link: link,
+      description: String(body.description || ""),
+      taskType: (body.taskType === "refer" || body.type === "refer") ? "refer" : "photo",
+      isActive: true, isComplete: true, completedUsers: [], createdAt: new Date()
+    });
+    await logAdminAction(adminId, "MiniApp Admin", "Task Created", title, reward, null);
+    res.json({ success: true, task: { taskId: task.taskId, title: task.title, reward: task.reward, link: task.link, taskType: task.taskType } });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/admin/broadcast", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var body = req.body || {};
+    var message = String(body.message || body.text || "").trim();
+    if (!message) return res.json({ success: false, error: "Enter a message" });
+    var users = await User.find({}).select("userId").lean();
+    var sent = 0, failed = 0;
+    for (var i = 0; i < users.length; i++) {
+      try {
+        await bot.api.sendMessage(users[i].userId, message, { parse_mode: "HTML" });
+        sent++;
+      } catch (e) { failed++; }
+    }
+    await logAdminAction(adminId, "MiniApp Admin", "Broadcast Sent", "Sent: " + sent + ", Failed: " + failed, 0, null);
+    res.json({ success: true, sent: sent, failed: failed });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.use("/miniapp/api", (req, res) => {
+  res.status(404).json({ success: false, error: "API route not found" });
 });
 
 bot.catch((err) => console.error("Bot Error:", err.message));
@@ -6061,6 +7187,17 @@ mongoose.connect(MONGO_URI).then(async function() {
   await getConfig("bot_font", "normal");
   await getConfig("deposit_enabled", false);
   await getConfig("deposit_message", "Deposit is currently unavailable. Please contact support.");
+  await getConfig("add_fund_enabled", false);
+  await getConfig("auto_upi_verify", false);
+  await getConfig("auto_upi_enabled", true);
+  await getConfig("auto_upi_min", 5);
+  await getConfig("auto_upi_max", 200);
+  await getConfig("auto_upi_id", "");
+  await getConfig("tax_percent", 0);
+  await getConfig("verification_enabled", false);
+  await getConfig("app_logo", "Task Earn Bot");
+  await getConfig("bot_username", "");
+  await getConfig("miniapp_url", "");
   var savedLayoutVersion = await getConfig("layout_version", "v1");
   if (savedLayoutVersion !== CURRENT_LAYOUT_VERSION) {
     console.log("Layout version changed (" + savedLayoutVersion + " -> " + CURRENT_LAYOUT_VERSION + "), resetting...");

@@ -1,25 +1,26 @@
 {
   "name": "earn-task-bot",
-  "version": "2.3.1",
+  "version": "3.0.0",
   "description": "Telegram Payment Task Bot with Mini App + Dynamic Gateway + Auto UPI (Deposit & Withdraw)",
   "main": "bot.js",
   "scripts": {
     "start": "node bot.js",
-    "dev": "nodemon bot.js"
+    "dev": "nodemon bot.js",
+    "check": "node --check bot.js && node --check public/miniapp.js"
   },
   "dependencies": {
-    "axios": "^1.7.9",
-    "dotenv": "^16.4.7",
-    "express": "^4.21.2",
-    "grammy": "^1.35.1",
-    "mongoose": "^8.13.0",
+    "axios": "^1.22.0",
+    "dotenv": "^17.4.2",
+    "express": "^4.22.3",
+    "grammy": "^1.48.0",
+    "mongoose": "^8.24.15",
     "qrcode": "^1.5.4"
   },
   "devDependencies": {
-    "nodemon": "^3.1.9"
+    "nodemon": "^3.1.14"
   },
   "engines": {
-    "node": "20.x"
+    "node": ">=20.x"
   },
   "keywords": [
     "telegram",

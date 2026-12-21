@@ -1780,3 +1780,112 @@ input[type="number"] {
 /* ============================================================
    ✅ END OF STYLE.CSS (v2)
    ============================================================ */
+
+/* ============================================================
+   🎁 GIFT PAGE (added in 2026 Mini App update)
+   ============================================================ */
+.gift-hero {
+  text-align: center;
+  padding: 28px 20px 8px;
+}
+.gift-hero .gift-icon {
+  font-size: 52px;
+  margin-bottom: 10px;
+}
+.gift-hero h2 {
+  color: #00ff88;
+  font-size: 20px;
+  font-weight: 800;
+  margin-bottom: 6px;
+}
+.gift-hero p {
+  color: #00cc6a;
+  opacity: 0.75;
+  font-size: 13px;
+}
+.gift-form {
+  margin: 18px 16px;
+  background: rgba(0, 15, 8, 0.55);
+  border: 1px solid rgba(0, 255, 136, 0.12);
+  border-radius: 16px;
+  padding: 16px;
+}
+.gift-form label {
+  display: block;
+  font-size: 11px;
+  letter-spacing: 1px;
+  color: #00cc6a;
+  margin-bottom: 10px;
+  font-weight: 700;
+}
+.gift-form .input-row {
+  display: flex;
+  gap: 10px;
+}
+.gift-form .input-row input {
+  flex: 1;
+  min-width: 0;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(0, 255, 136, 0.18);
+  border-radius: 12px;
+  color: #fff;
+  padding: 12px 14px;
+  font-size: 14px;
+  outline: none;
+  text-transform: uppercase;
+}
+.gift-form .input-row button {
+  background: #00ff88;
+  color: #000;
+  border: none;
+  border-radius: 12px;
+  padding: 0 20px;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.gift-form .input-row button:active {
+  opacity: 0.8;
+}
+.gift-msg {
+  margin-top: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  min-height: 18px;
+}
+.gift-msg.success { color: #00ff88; }
+.gift-msg.error { color: #ff6464; }
+.how-it-works {
+  margin: 0 16px 20px;
+  background: rgba(0, 15, 8, 0.55);
+  border: 1px solid rgba(0, 255, 136, 0.12);
+  border-radius: 16px;
+  padding: 16px;
+}
+.how-it-works h4 {
+  color: #00ff88;
+  font-size: 13px;
+  letter-spacing: 1px;
+  margin-bottom: 12px;
+}
+.how-it-works .step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #00cc6a;
+  font-size: 13px;
+  margin-bottom: 10px;
+}
+.how-it-works .step span {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(0, 255, 136, 0.15);
+  color: #00ff88;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 800;
+}

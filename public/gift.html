@@ -6,6 +6,7 @@
 <title>Redeem Gift Code - Cash Dominos</title>
 <link rel="stylesheet" href="style.css">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="miniapp.js"></script>
 </head>
 <body>
 <div class="app">
@@ -44,6 +45,57 @@
   </nav>
 
 </div>
-<script src="app.js"></script>
+<script>
+// 🎁 GIFT CODE REDEEM (Mini App API: POST /miniapp/api/gift/redeem)
+const tg = window.Telegram?.WebApp;
+const userId = tg?.initDataUnsafe?.user?.id;
+
+async function claimGift() {
+  const input = document.getElementById('giftCode');
+  const msg = document.getElementById('giftMsg');
+  const code = (input?.value || '').trim();
+  msg.className = 'gift-msg';
+  msg.textContent = '';
+
+  if (!userId) {
+    msg.textContent = 'Please open this page from Telegram.';
+    msg.classList.add('error');
+    return;
+  }
+  if (!code) {
+    msg.textContent = 'Enter a gift code first.';
+    msg.classList.add('error');
+    return;
+  }
+
+  msg.textContent = 'Checking...';
+  try {
+    const res = await fetch('/miniapp/api/gift/redeem', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: userId, code: code })
+    });
+    const data = await res.json();
+    if (data.success) {
+      msg.textContent = '🎉 Success! ₹' + (parseFloat(data.amount) || 0).toFixed(2) + ' added to your balance.';
+      msg.classList.add('success');
+      input.value = '';
+      if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+    } else {
+      msg.textContent = data.error || 'Invalid gift code.';
+      msg.classList.add('error');
+      if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred('error');
+    }
+  } catch (e) {
+    msg.textContent = 'Network error. Try again.';
+    msg.classList.add('error');
+  }
+}
+
+window.claimGift = claimGift;
+document.getElementById('giftCode')?.addEventListener('keypress', (e) => {
+  if (e.key === 'Enter') claimGift();
+});
+</script>
 </body>
 </html>
