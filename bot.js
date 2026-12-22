@@ -5,6 +5,8 @@ const express = require("express");
 const path = require("path");
 const axios = require("axios");
 const crypto = require("crypto");
+const { TelegramClient } = require("teleproto");
+const { StringSession } = require("teleproto/sessions");
 
 const RUPEE = String.fromCharCode(8377);
 const configCache = { data: {}, loaded: false, lastLoad: 0 };
@@ -17,7 +19,7 @@ app.use(express.json({ limit: "10mb" }));
 app.use((req, res, next) => {
   res.header("Access-Control-Allow-Origin", "*");
   res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-  res.header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With");
+  res.header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, X-Telegram-Init-Data");
   if (req.method === "OPTIONS") return res.sendStatus(200);
   next();
 });
@@ -532,6 +534,46 @@ const balanceHistorySchema = new mongoose.Schema({
 });
 const BalanceHistory = mongoose.models.BalanceHistory || mongoose.model("BalanceHistory", balanceHistorySchema);
 
+const miniAppNotificationSchema = new mongoose.Schema({
+  userId: { type: Number, required: true, index: true },
+  type: { type: String, default: "balance" },
+  title: { type: String, default: "Balance received" },
+  message: { type: String, default: "" },
+  amount: { type: Number, default: 0 },
+  sourceId: { type: String, default: "" },
+  createdAt: { type: Date, default: Date.now }
+});
+miniAppNotificationSchema.index({ userId: 1, createdAt: -1 });
+const MiniAppNotification = mongoose.models.MiniAppNotification || mongoose.model("MiniAppNotification", miniAppNotificationSchema);
+
+const miniAppNotificationStateSchema = new mongoose.Schema({
+  userId: { type: Number, required: true, unique: true },
+  readIds: { type: [String], default: [] },
+  dismissedIds: { type: [String], default: [] },
+  updatedAt: { type: Date, default: Date.now }
+});
+const MiniAppNotificationState = mongoose.models.MiniAppNotificationState || mongoose.model("MiniAppNotificationState", miniAppNotificationStateSchema);
+
+async function storeMiniAppBroadcastNotifications(recipientIds, broadcastId, rawMessage, messageType) {
+  try {
+    var recipients = Array.from(new Set((recipientIds || []).map(Number).filter(function(id) { return Number.isSafeInteger(id) && id > 0; })));
+    if (!recipients.length) return true;
+    var cleanMessage = stripMiniAppNotificationMarkup(rawMessage || "");
+    if (!cleanMessage) cleanMessage = messageType === "forward" ? "A new message was shared from the bot." : "A new " + String(messageType || "") + " announcement was sent by the bot.";
+    var createdAt = new Date();
+    for (var i = 0; i < recipients.length; i += 400) {
+      var batch = recipients.slice(i, i + 400).map(function(uid) {
+        return { userId: uid, type: "broadcast", title: "Bot announcement", message: cleanMessage.slice(0, 4000), amount: 0, sourceId: String(broadcastId), createdAt: createdAt };
+      });
+      await MiniAppNotification.insertMany(batch, { ordered: false });
+    }
+    return true;
+  } catch (e) {
+    console.error("Store Mini App broadcast notifications:", e.message);
+    return false;
+  }
+}
+
 const adminLogSchema = new mongoose.Schema({
   adminId: { type: Number, required: true },
   adminName: { type: String, default: "" },
@@ -609,6 +651,30 @@ const configSchema = new mongoose.Schema({
   value: { type: mongoose.Schema.Types.Mixed }
 });
 const Config = mongoose.models.Config || mongoose.model("Config", configSchema);
+
+// Owner-only Telegram MTProto account manager data. Sensitive values are
+// encrypted before they are written to MongoDB (see encryptTgSecret below).
+const tgApiConfigSchema = new mongoose.Schema({
+  adminId: { type: Number, required: true, unique: true },
+  apiId: { type: Number, required: true },
+  apiHashEncrypted: { type: String, required: true },
+  updatedAt: { type: Date, default: Date.now }
+});
+const TgApiConfig = mongoose.models.TgApiConfig || mongoose.model("TgApiConfig", tgApiConfigSchema);
+
+const linkedTelegramAccountSchema = new mongoose.Schema({
+  adminId: { type: Number, required: true, index: true },
+  telegramUserId: { type: String, required: true },
+  phone: { type: String, default: "" },
+  username: { type: String, default: "" },
+  firstName: { type: String, default: "" },
+  sessionEncrypted: { type: String, required: true },
+  isHidden: { type: Boolean, default: false },
+  createdAt: { type: Date, default: Date.now },
+  updatedAt: { type: Date, default: Date.now }
+});
+linkedTelegramAccountSchema.index({ adminId: 1, telegramUserId: 1 }, { unique: true });
+const LinkedTelegramAccount = mongoose.models.LinkedTelegramAccount || mongoose.model("LinkedTelegramAccount", linkedTelegramAccountSchema);
 
 const gatewaySchema = new mongoose.Schema({
   name: { type: String, required: true, unique: true },
@@ -691,6 +757,7 @@ const broadcastSchema = new mongoose.Schema({
   totalCount: { type: Number, default: 0 },
   timeTaken: { type: Number, default: 0 },
   status: { type: String, default: "Pending" },
+  notificationsStored: { type: Boolean, default: false },
   createdAt: { type: Date, default: Date.now }
 });
 const Broadcast = mongoose.models.Broadcast || mongoose.model("Broadcast", broadcastSchema);
@@ -897,7 +964,16 @@ async function getMethodPayoutChannel(method, methodObj) {
 
 async function logBalanceHistory(userId, action, amount) {
   try {
-    await BalanceHistory.create({ userId, action, amount });
+    var entry = await BalanceHistory.create({ userId, action, amount });
+    if (Number(amount) > 0) {
+      var cleanAction = String(action || "Balance updated").slice(0, 1000);
+      var isAdminCredit = /admin.*(add|balance)|balance.*admin/i.test(cleanAction);
+      await MiniAppNotification.create({
+        userId: Number(userId), type: "balance",
+        title: isAdminCredit ? "Balance added by Admin" : "Balance received",
+        message: cleanAction, amount: Number(amount), createdAt: entry.createdAt || new Date()
+      }).catch(function(err) { console.error("Mini App balance notification:", err.message); });
+    }
   } catch (e) {
     console.error("logBalanceHistory:", e.message);
   }
@@ -3347,6 +3423,18 @@ async function sendAdminPanel(ctx, edit) {
       rawButtons.push(row);
     }
   }
+  if (ctx.chat && ctx.chat.type === "private" && await isAdmin(ctx.from.id)) {
+    var miniAppUrl = await getMiniAppUrl();
+    if (miniAppUrl && miniAppUrl.indexOf("https://") === 0) {
+      var adminMiniAppUrl = miniAppUrl.replace(/\/+$/, "") + "/admin";
+      // Keep both admin surfaces directly connected. The account manager stays owner-only.
+      rawButtons.unshift([{ text: "🖥 Mini App Admin Panel", web_app: { url: adminMiniAppUrl } }]);
+      if (await isOwner(ctx.from.id)) {
+        var managerUrl = adminMiniAppUrl + "?tab=tgaccounts";
+        rawButtons.unshift([{ text: "📱 Telegram Account Manager", web_app: { url: managerUrl } }]);
+      }
+    }
+  }
   var styledKb = { inline_keyboard: rawButtons };
   if (edit && ctx.callbackQuery) await ctx.editMessageText(panelText, { reply_markup: styledKb, parse_mode: "HTML" }).catch(() => { });
   else await ctx.reply(panelText, { reply_markup: styledKb, parse_mode: "HTML" }).catch(() => { });
@@ -3826,6 +3914,7 @@ async function runBroadcast(adminId, ctx, cacheObj, totalUsers) {
     var allUsers = await User.find({}).lean();
     var total = allUsers.length;
     var sent = 0, failed = 0, processed = 0;
+    var successfulUserIds = [];
     var mode = cacheObj.mode || "direct";
     var modeIcon = mode === "direct" ? "\uD83D\uDE80" : "\uD83D\uDD04";
     var modeText = mode === "direct" ? "DIRECT MODE" : "FORWARD MODE";
@@ -3846,6 +3935,7 @@ async function runBroadcast(adminId, ctx, cacheObj, totalUsers) {
           await sendBroadcastWithButtons(bot, u.userId, cacheObj, inlineKb);
         }
         sent++;
+        successfulUserIds.push(u.userId);
       } catch (e) { failed++; }
       processed++;
       var now = Date.now();
@@ -3864,7 +3954,8 @@ async function runBroadcast(adminId, ctx, cacheObj, totalUsers) {
     var totalTime = (Date.now() - startTime) / 1000;
     var avgSpeed = totalTime > 0 ? total / totalTime : 0;
     var broadcastId = Math.floor(100000 + Math.random() * 900000).toString();
-    await Broadcast.create({ broadcastId: broadcastId, adminId: adminId, adminName: "Admin", messageType: cacheObj.type || "text", content: cacheObj.content || cacheObj.caption || "", fileId: cacheObj.fileId || "", sentCount: sent, failedCount: failed, totalCount: total, timeTaken: parseFloat(totalTime.toFixed(1)), status: failed === 0 ? "Completed" : "Partial" });
+    var broadcastNotificationsStored = await storeMiniAppBroadcastNotifications(successfulUserIds, broadcastId, cacheObj.content || cacheObj.caption || "", cacheObj.type || "text");
+    await Broadcast.create({ broadcastId: broadcastId, adminId: adminId, adminName: "Admin", messageType: cacheObj.type || "text", content: cacheObj.content || cacheObj.caption || "", fileId: cacheObj.fileId || "", sentCount: sent, failedCount: failed, totalCount: total, timeTaken: parseFloat(totalTime.toFixed(1)), status: failed === 0 ? "Completed" : "Partial", notificationsStored: broadcastNotificationsStored });
     if (statusMsg) {
       try {
         await bot.api.editMessageText(adminId, statusMsg.message_id, "\u2705 <b>Broadcast Completed!</b>\n\n\uD83D\uDCE2 <b>Mode:</b> " + modeIcon + " " + modeText + "\n\uD83D\uDC65 <b>Total:</b> " + total + "\n\u2705 <b>Success:</b> " + sent + "\n\u274C <b>Failed:</b> " + failed + "\n\u26A1 <b>Avg Speed:</b> " + avgSpeed.toFixed(1) + " msg/sec\n\u23F1\uFE0F <b>Time:</b> " + totalTime.toFixed(1) + "s", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "\u2B05\uFE0F Back", callback_data: "admin", style: "primary" }]] } });
@@ -3945,6 +4036,12 @@ bot.command("start", async (ctx) => {
       }
     }
     if (user.isBanned) return ctx.reply("You are banned from using this bot.").catch(() => { });
+    var startArgument = String(ctx.match || "").trim().split(/\s+/)[0].toLowerCase();
+    if (startArgument === "adminpanel") {
+      if (!(await isAdmin(userId))) return ctx.reply("Unauthorized.").catch(() => { });
+      await sendAdminPanel(ctx, false);
+      return;
+    }
     var botStatus = await getConfig("bot_status", "active");
     if (botStatus === "maintenance" || botStatus === "disabled") {
       var isAdminUser = await isAdmin(userId);
@@ -4163,7 +4260,9 @@ async function buildWithdrawMenu() {
   var buttons = [];
   var gateways = await Gateway.find({ isActive: true }).sort({ createdAt: 1 }).lean();
   for (var i = 0; i < gateways.length; i++) buttons.push([{ text: gateways[i].name.toUpperCase(), callback_data: "wd_gw_" + gateways[i].name, style: "primary" }]);
-  var autoUpis = await AutoUpi.find({ status: "active" }).sort({ order: 1, createdAt: 1 }).lean();
+  var autoUpis = (await getConfig("auto_upi_enabled", true)) !== false
+    ? await AutoUpi.find({ status: "active" }).sort({ order: 1, createdAt: 1 }).lean()
+    : [];
   for (var j = 0; j < autoUpis.length; j++) buttons.push([{ text: "⚡ " + autoUpis[j].name + " (Auto UPI)", callback_data: "wd_auto_" + autoUpis[j].gatewayId, style: "primary" }]);
   var autoBanks = await AutoBank.find({ status: "active" }).lean();
   for (var k = 0; k < autoBanks.length; k++) buttons.push([{ text: "🏦 " + autoBanks[k].name + " (Auto Bank)", callback_data: "wd_bank_" + autoBanks[k].gatewayId, style: "primary" }]);
@@ -4185,7 +4284,11 @@ bot.callbackQuery("refresh_balance_only", async (ctx) => {
 bot.callbackQuery("back_to_balance", async (ctx) => {
   await ctx.answerCallbackQuery().catch(() => { });
   delete userState[ctx.from.id];
-  try { await sendBalancePage(ctx, true, false); } catch (e) { }
+  try {
+    await sendBalancePage(ctx, true, false);
+    var restoreKb = await buildKeyboardFromLayout(ctx.from.id);
+    await ctx.reply(" ", { reply_markup: restoreKb }).then(function(m) { return ctx.api.deleteMessage(ctx.chat.id, m.message_id).catch(() => { }); }).catch(() => { });
+  } catch (e) { }
 });
 
 bot.callbackQuery("balance_statement", async (ctx) => {
@@ -4335,6 +4438,7 @@ bot.callbackQuery(/^wd_auto_/, async (ctx) => {
   ctx.answerCallbackQuery().catch(() => { });
   var userId = ctx.from.id;
   var gwId = ctx.callbackQuery.data.replace("wd_auto_", "");
+  if ((await getConfig("auto_upi_enabled", true)) === false) return ctx.answerCallbackQuery({ text: "Auto UPI is disabled", show_alert: true }).catch(() => { });
   var gw = await AutoUpi.findOne({ gatewayId: gwId, status: "active" });
   if (!gw) return ctx.answerCallbackQuery({ text: "Not available", show_alert: true }).catch(() => { });
   var user = await getUser(userId);
@@ -4362,6 +4466,7 @@ bot.callbackQuery(/^auto_upi_confirm_/, async (ctx) => {
     var userId = ctx.from.id;
     delete userState[userId];
     var user = await getUser(userId);
+    if ((await getConfig("auto_upi_enabled", true)) === false) return ctx.editMessageText("❌ Auto UPI is disabled", { parse_mode: "HTML" }).catch(() => { });
     var gw = await AutoUpi.findOne({ gatewayId: gwId, status: "active" });
     if (!gw) return ctx.editMessageText("❌ Gateway not available", { parse_mode: "HTML" }).catch(() => { });
     if (user.balance < amount) return ctx.editMessageText("❌ Insufficient balance", { parse_mode: "HTML" }).catch(() => { });
@@ -4858,6 +4963,12 @@ bot.on("message:text", async (ctx, next) => {
         var handled = await handleAdminTextInput(ctx, text, userId, state);
         if (handled) return;
       } catch (err) { console.error("Admin handler error:", err.message); }
+    }
+    if (text.toLowerCase() === "back" || text === "⬅️ Back") {
+      delete userState[userId];
+      if (global.quickPayCache) delete global.quickPayCache[userId];
+      await ctx.reply("Back to menu", { reply_markup: await buildKeyboardFromLayout(userId), parse_mode: "HTML" }).catch(() => { });
+      return;
     }
     if (state) {
       if (text === toSmallCaps("Cancel") || text === "❌ Cancel" || text.toLowerCase() === "cancel") {
@@ -6022,8 +6133,14 @@ app.get("/miniapp/gift", (req, res) => res.sendFile(path.join(__dirname, "public
 app.get("/miniapp/verify", (req, res) => res.sendFile(path.join(__dirname, "public", "verify.html")));
 app.get("/miniapp/task", (req, res) => res.sendFile(path.join(__dirname, "public", "task.html")));
 app.get("/miniapp/pay", (req, res) => res.sendFile(path.join(__dirname, "public", "pay.html")));
-app.get("/miniapp/profile", (req, res) => res.sendFile(path.join(__dirname, "public", "profile.html")));
-app.get("/miniapp/admin", (req, res) => res.sendFile(path.join(__dirname, "public", "admin.html")));
+app.get("/miniapp/profile", (req, res) => {
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  res.sendFile(path.join(__dirname, "public", "profile.html"));
+});
+app.get("/miniapp/admin", (req, res) => {
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  res.sendFile(path.join(__dirname, "public", "admin.html"));
+});
 app.get("/miniapp/history", (req, res) => res.sendFile(path.join(__dirname, "public", "history.html")));
 
 // ============================================================
@@ -6168,6 +6285,7 @@ async function buildMiniAppSettings(adminView) {
     auto_upi_min: Number(await getConfig("auto_upi_min", 5)) || 5,
     auto_upi_max: Number(await getConfig("auto_upi_max", 200)) || 200,
     auto_upi_id: (await getConfig("auto_upi_id", "")) || "",
+    auto_upi_enabled: (await getConfig("auto_upi_enabled", true)) !== false,
     add_fund_enabled: await getAddFundEnabled(),
     deposit_enabled: await getAddFundEnabled(),
     withdraw_enabled: (await getConfig("withdraw_enabled", true)) !== false,
@@ -6188,7 +6306,7 @@ async function buildMiniAppSettings(adminView) {
   return settings;
 }
 
-var MINIAPP_SETTING_KEYS = ["min_withdraw", "max_withdraw", "tax_percent", "auto_upi_min", "auto_upi_max", "auto_upi_id", "auto_upi_verify", "add_fund_enabled", "deposit_enabled", "deposit_message", "withdraw_enabled", "bot_active", "bot_status", "quick_pay_enabled", "quick_pay_tax_enabled", "quick_pay_tax_percent", "quick_pay_unlimited", "quick_pay_negative_balance", "support_username", "payout_channel", "verification_enabled", "app_logo", "bot_username", "btn_home", "btn_task", "btn_pay", "btn_profile", "force_join_enabled", "new_user_notif", "show_mode", "miniapp_url"];
+var MINIAPP_SETTING_KEYS = ["min_withdraw", "max_withdraw", "tax_percent", "auto_upi_min", "auto_upi_max", "auto_upi_id", "auto_upi_enabled", "auto_upi_verify", "add_fund_enabled", "deposit_enabled", "deposit_message", "withdraw_enabled", "bot_active", "bot_status", "quick_pay_enabled", "quick_pay_tax_enabled", "quick_pay_tax_percent", "quick_pay_unlimited", "quick_pay_negative_balance", "support_username", "payout_channel", "verification_enabled", "app_logo", "bot_username", "btn_home", "btn_task", "btn_pay", "btn_profile", "force_join_enabled", "new_user_notif", "show_mode", "miniapp_url"];
 var MINIAPP_NUMERIC_SETTING_KEYS = ["min_withdraw", "max_withdraw", "tax_percent", "auto_upi_min", "auto_upi_max", "quick_pay_tax_percent"];
 
 async function computeMiniAppWithdrawTax(amount, ws) {
@@ -6205,9 +6323,136 @@ async function computeMiniAppWithdrawTax(amount, ws) {
 }
 
 async function getMiniAppWithdrawLimits(ws) {
-  var minW = ws && Number(ws.minAmount) > 0 ? Number(ws.minAmount) : (Number(await getConfig("min_withdraw", 0)) || 0);
-  var maxW = ws && Number(ws.maxAmount) > 0 ? Number(ws.maxAmount) : (Number(await getConfig("max_withdraw", 0)) || 0);
+  var minW = ws && Number(ws.minAmount) > 0 ? Number(ws.minAmount) : (Number(await getConfig("min_withdraw", 10)) || 10);
+  var maxW = ws && Number(ws.maxAmount) > 0 ? Number(ws.maxAmount) : (Number(await getConfig("max_withdraw", 10000)) || 10000);
   return { minW: minW, maxW: maxW };
+}
+
+async function getMiniAppWithdrawMethods() {
+  if ((await getConfig("withdraw_enabled", true)) === false) return [];
+  var methods = [];
+  var manualSettings = await WithdrawSettings.find({
+    method: { $in: ["upi", "bank", "amazon", "redeem"] },
+    isActive: true
+  }).lean();
+  var manualInfo = {
+    upi: { name: "UPI", icon: "zap", detailsKey: "upi" },
+    bank: { name: "Bank", icon: "landmark", detailsKey: "bank" },
+    amazon: { name: "Amazon Pay", icon: "shopping-bag", detailsKey: "amazon" },
+    redeem: { name: "Redeem Code", icon: "gift", detailsKey: "redeem" }
+  };
+  manualSettings.forEach(function(setting) {
+    var info = manualInfo[setting.method];
+    if (!info) return;
+    methods.push({
+      key: setting.method,
+      kind: "manual",
+      name: info.name,
+      icon: info.icon,
+      detailsKey: info.detailsKey,
+      useGlobalLimits: true,
+      minAmount: Number(setting.minAmount) || 0,
+      maxAmount: Number(setting.maxAmount) || 0
+    });
+  });
+  if ((await getConfig("auto_upi_enabled", true)) !== false) {
+    var autoUpis = await AutoUpi.find({ status: "active" }).sort({ order: 1, createdAt: 1 }).lean();
+    autoUpis.forEach(function(gateway) {
+      methods.push({
+        key: "auto_upi:" + gateway.gatewayId,
+        kind: "auto_upi",
+        gatewayId: gateway.gatewayId,
+        name: gateway.name + " · Auto UPI",
+        icon: "zap",
+        detailsKey: "upi",
+        useGlobalLimits: false,
+        minAmount: Number(gateway.minAmount) || 0,
+        maxAmount: Number(gateway.maxAmount) || 0
+      });
+    });
+  }
+  return methods;
+}
+
+function getMiniAppPaymentDetail(user, detailsKey) {
+  if (detailsKey === "upi") return user.upiId || "Not Set";
+  if (detailsKey === "bank") return (user.bankAccNo && user.bankAccNo !== "Not Set") ? (user.bankAccNo + (user.bankIfsc && user.bankIfsc !== "Not Set" ? " (" + user.bankIfsc + ")" : "")) : "Not Set";
+  if (detailsKey === "wallet") return user.walletNumber || user.walletAccount || "Not Set";
+  if (detailsKey === "amazon") return user.amazonEmail || "Not Set";
+  if (detailsKey === "redeem") return user.redeemCodeAddr || "Not Set";
+  return "Not Set";
+}
+
+async function submitMiniAppAutoUpiWithdrawal(uid, amount, gatewayId) {
+  if ((await getConfig("auto_upi_enabled", true)) === false) return { success: false, error: "Auto UPI withdrawals are currently disabled" };
+  var gateway = await AutoUpi.findOne({ gatewayId: gatewayId, status: "active" }).lean();
+  if (!gateway) return { success: false, error: "Auto UPI gateway is not active" };
+  var user = await User.findOne({ userId: uid });
+  if (!user) return { success: false, error: "User not found" };
+  if (user.isBanned) return { success: false, error: "You are banned from using this bot." };
+  if (!user.upiId || user.upiId === "Not Set") return { success: false, error: "UPI is not linked" };
+  if (Number(gateway.minAmount) > 0 && amount < Number(gateway.minAmount)) return { success: false, error: "Minimum withdrawal is " + RUPEE + gateway.minAmount };
+  if (Number(gateway.maxAmount) > 0 && amount > Number(gateway.maxAmount)) return { success: false, error: "Maximum withdrawal is " + RUPEE + gateway.maxAmount };
+  if (user.balance < amount) return { success: false, error: "Insufficient balance" };
+  var taxAmount = calculateFixedTax(amount, gateway.taxSlabs || []);
+  var payoutAmount = Math.round((amount - taxAmount) * 100) / 100;
+  if (payoutAmount <= 0) return { success: false, error: "Tax must be less than the withdrawal amount" };
+  var oldBalance = user.balance;
+  var debitedUser = await User.findOneAndUpdate(
+    { userId: uid, balance: { $gte: amount } },
+    { $inc: { balance: -amount, withdrawnTotal: amount } },
+    { new: true }
+  ).lean();
+  if (!debitedUser) return { success: false, error: "Insufficient balance" };
+  user = debitedUser;
+  await logBalanceHistory(uid, "Withdrawn via " + gateway.name + " (Auto UPI Mini App)", -amount);
+  var ownerId = null;
+  if (taxAmount > 0) {
+    ownerId = await getConfig("owner_id", MAIN_OWNER_ID);
+    await User.findOneAndUpdate({ userId: ownerId }, { $inc: { balance: taxAmount } });
+    await logBalanceHistory(ownerId, "Auto UPI Tax (" + gateway.name + ")", taxAmount);
+  }
+  var payout;
+  try {
+    payout = await processAutoUpiPayout({ bot: bot, userId: uid, amount: amount, payoutAmount: payoutAmount, gateway: gateway, upiId: user.upiId });
+  } catch (e) {
+    payout = { status: "error", message: e.message };
+  }
+  if (!payout || payout.status !== "success") {
+    await User.findOneAndUpdate({ userId: uid }, { $inc: { balance: amount, withdrawnTotal: -amount } });
+    await logBalanceHistory(uid, "Auto UPI Failed (Refunded)", amount);
+    if (taxAmount > 0 && ownerId) {
+      await User.findOneAndUpdate({ userId: ownerId }, { $inc: { balance: -taxAmount } });
+      await logBalanceHistory(ownerId, "Auto UPI Tax Reversed (" + gateway.name + ")", -taxAmount);
+    }
+    return { success: false, error: (payout && payout.message) || "Auto UPI gateway failed; your balance was refunded" };
+  }
+  user = await User.findOne({ userId: uid }).lean();
+  if (!user) return { success: false, error: "User not found after payout" };
+  var withdrawalId = Math.floor(100000 + Math.random() * 900000).toString();
+  var txnNumber = payout.txnNumber || generateTxnNumber();
+  var approvedCount = await Withdrawal.countDocuments({ userId: uid, status: "Approved" });
+  await Withdrawal.create({
+    withdrawalId: withdrawalId,
+    userId: uid,
+    userWithdrawalCount: approvedCount + 1,
+    amount: amount,
+    method: "AUTO_UPI_" + gateway.name,
+    details: user.upiId,
+    status: "Approved",
+    isGateway: true,
+    gatewayName: gateway.name,
+    gatewayResponse: payout.rawResponse || "",
+    txnNumber: txnNumber,
+    taxAmount: taxAmount,
+    netAmount: payoutAmount,
+    oldBalance: oldBalance,
+    newBalance: user.balance,
+    approvedBy: "Auto UPI",
+    approvedAt: new Date()
+  });
+  await LiveFund.findOneAndUpdate({ key: "main_fund" }, { $inc: { usedFund: amount } }, { upsert: true });
+  return { success: true, withdrawalId: withdrawalId, amount: amount, taxAmount: taxAmount, netAmount: payoutAmount, newBalance: user.balance, status: "Approved", message: "Auto UPI withdrawal completed" };
 }
 
 function getWithdrawDetailsForMethod(user, methodKey) {
@@ -6225,6 +6470,427 @@ function getServerBaseUrl() {
   if (url.indexOf("http") !== 0) url = "https://" + url;
   return url.replace(/\/+$/, "");
 }
+
+// ============================================================
+// 🔐 OWNER-ONLY TELEGRAM ACCOUNT MANAGER
+// ============================================================
+const tgActiveClients = new Map();
+const tgPendingAuth = new Map();
+const tgLoginStatuses = new Map();
+const tgLoginCooldowns = new Map();
+const tgSessionKey = crypto.scryptSync(
+  String(process.env.TG_ACCOUNT_ENCRYPTION_KEY || BOT_TOKEN),
+  `earn-task-bot:tg-account-manager:v1:${MAIN_OWNER_ID}`,
+  32
+);
+
+function encryptTgSecret(value, purpose) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", tgSessionKey, iv);
+  cipher.setAAD(Buffer.from(`tg-account-manager:v1:${MAIN_OWNER_ID}:${purpose}`));
+  const encrypted = Buffer.concat([cipher.update(String(value), "utf8"), cipher.final()]);
+  return ["v1", iv.toString("hex"), cipher.getAuthTag().toString("hex"), encrypted.toString("hex")].join(":");
+}
+
+function decryptTgSecret(payload, purpose) {
+  const parts = String(payload || "").split(":");
+  if (parts.length !== 4 || parts[0] !== "v1" || !/^[a-f0-9]{24}$/i.test(parts[1]) || !/^[a-f0-9]{32}$/i.test(parts[2]) || !/^(?:[a-f0-9]{2})+$/i.test(parts[3])) {
+    throw new Error("Stored Telegram secret is invalid or uses an unsupported encryption version.");
+  }
+  const decipher = crypto.createDecipheriv("aes-256-gcm", tgSessionKey, Buffer.from(parts[1], "hex"));
+  decipher.setAAD(Buffer.from(`tg-account-manager:v1:${MAIN_OWNER_ID}:${purpose}`));
+  decipher.setAuthTag(Buffer.from(parts[2], "hex"));
+  return Buffer.concat([decipher.update(Buffer.from(parts[3], "hex")), decipher.final()]).toString("utf8");
+}
+
+function verifyTgOwnerInitData(initData) {
+  try {
+    if (typeof initData !== "string" || !initData || !BOT_TOKEN) return null;
+    const params = new URLSearchParams(initData);
+    const hash = params.get("hash");
+    if (!hash || !/^[a-f0-9]{64}$/i.test(hash)) return null;
+    params.delete("hash");
+    const authDate = Number(params.get("auth_date"));
+    const now = Math.floor(Date.now() / 1000);
+    if (!Number.isSafeInteger(authDate) || authDate <= 0 || authDate > now + 30 || now - authDate > 86400) return null;
+    const fields = [...params.entries()].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+    const checkString = fields.map(([key, value]) => `${key}=${value}`).join("\n");
+    const secretKey = crypto.createHmac("sha256", "WebAppData").update(BOT_TOKEN).digest();
+    const expected = crypto.createHmac("sha256", secretKey).update(checkString).digest();
+    const received = Buffer.from(hash, "hex");
+    if (received.length !== expected.length || !crypto.timingSafeEqual(received, expected)) return null;
+    const userRaw = params.get("user");
+    if (!userRaw) return null;
+    const user = JSON.parse(userRaw);
+    return user && Number.isSafeInteger(Number(user.id)) ? user : null;
+  } catch (e) { return null; }
+}
+
+function requireTgManagerOwner(req, res, next) {
+  const initData = req.get("x-telegram-init-data") || "";
+  const user = verifyTgOwnerInitData(initData);
+  if (!user) {
+    return res.status(401).json({ ok: false, error: "Owner authentication failed. Open this page inside the owner Telegram account." });
+  }
+  (async () => {
+    try {
+      const configuredOwnerId = Number(await getConfig("owner_id", MAIN_OWNER_ID));
+      const userId = Number(user.id);
+      if (userId !== Number(MAIN_OWNER_ID) && userId !== configuredOwnerId) {
+        return res.status(401).json({ ok: false, error: "Owner authentication failed. Open this page inside the owner Telegram account." });
+      }
+      req.tgOwner = user;
+      next();
+    } catch (e) {
+      console.error("TG owner auth error:", e.message);
+      res.status(503).json({ ok: false, error: "Owner verification is temporarily unavailable." });
+    }
+  })();
+}
+
+async function getAdminTgApi(adminId = MAIN_OWNER_ID) {
+  const row = await TgApiConfig.findOne({ adminId }).lean();
+  if (!row) return null;
+  return { apiId: row.apiId, apiHash: decryptTgSecret(row.apiHashEncrypted, "api-hash") };
+}
+
+async function saveLinkedTgAccount(me, phone, session) {
+  const telegramUserId = String(me.id);
+  const alreadyLinked = await LinkedTelegramAccount.exists({ adminId: MAIN_OWNER_ID, telegramUserId });
+  if (!alreadyLinked && await LinkedTelegramAccount.countDocuments({ adminId: MAIN_OWNER_ID }) >= 20) {
+    throw new Error("The owner account manager supports up to 20 linked Telegram accounts.");
+  }
+  const record = await LinkedTelegramAccount.findOneAndUpdate(
+    { adminId: MAIN_OWNER_ID, telegramUserId },
+    {
+      $set: {
+        phone: String(phone || me.phone || ""),
+        username: String(me.username || ""),
+        firstName: String(me.firstName || ""),
+        sessionEncrypted: encryptTgSecret(session, `session:${telegramUserId}`),
+        updatedAt: new Date()
+      },
+      $setOnInsert: { createdAt: new Date() }
+    },
+    { new: true, upsert: true, setDefaultsOnInsert: true }
+  );
+  return record;
+}
+
+function maskTgPhone(phone) {
+  const raw = String(phone || "");
+  const digits = raw.replace(/\D/g, "");
+  if (!digits) return "phone hidden";
+  return `${raw.startsWith("+") ? "+" : ""}••••••${digits.slice(-4)}`;
+}
+
+function setTgLoginStatus(step, message) {
+  tgLoginStatuses.set(String(MAIN_OWNER_ID), { step, message: String(message || "").slice(0, 240), updatedAt: new Date().toISOString() });
+}
+
+async function disconnectTgClient(client) {
+  if (!client) return;
+  try { await client.disconnect(); } catch (e) { }
+}
+
+async function cancelTgLogin() {
+  const key = String(MAIN_OWNER_ID);
+  const auth = tgPendingAuth.get(key);
+  if (!auth) return false;
+  tgPendingAuth.delete(key);
+  try { if (auth.rejectCode) auth.rejectCode(new Error("CANCELLED")); } catch (e) { }
+  try { if (auth.rejectPassword) auth.rejectPassword(new Error("CANCELLED")); } catch (e) { }
+  try { if (auth.rejectEmailAddress) auth.rejectEmailAddress(new Error("CANCELLED")); } catch (e) { }
+  try { if (auth.rejectEmailVerification) auth.rejectEmailVerification(new Error("CANCELLED")); } catch (e) { }
+  await disconnectTgClient(auth.client);
+  setTgLoginStatus("idle", "Login cancelled.");
+  return true;
+}
+
+app.get("/api/tg/state", requireTgManagerOwner, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    const [apiRow, rows] = await Promise.all([
+      TgApiConfig.findOne({ adminId: MAIN_OWNER_ID }).lean(),
+LinkedTelegramAccount.find({ adminId: MAIN_OWNER_ID }).sort({ createdAt: -1 }).limit(20).lean()
+    ]);
+    const status = tgLoginStatuses.get(String(MAIN_OWNER_ID)) || { step: "idle", message: "Ready." };
+    res.json({
+      ok: true,
+      apiConfig: apiRow ? { apiId: apiRow.apiId, apiHashConfigured: !!apiRow.apiHashEncrypted } : null,
+      login: status,
+      accounts: rows.map(row => ({
+        _id: String(row._id),
+        username: row.username,
+        firstName: row.firstName,
+        phone: maskTgPhone(row.phone),
+        active: tgActiveClients.has(String(row._id)),
+        hidden: !!row.isHidden,
+        createdAt: row.createdAt
+      }))
+    });
+  } catch (e) {
+    console.error("TG account state error:", e.message);
+    res.status(500).json({ ok: false, error: "Could not load Telegram account manager state." });
+  }
+});
+
+app.post("/api/tg/api", requireTgManagerOwner, async (req, res) => {
+  try {
+    const apiId = Number(req.body && req.body.apiId);
+    const apiHash = String(req.body && req.body.apiHash || "").trim();
+    if (!Number.isSafeInteger(apiId) || apiId < 1000 || apiId > 2147483647) {
+      return res.status(400).json({ ok: false, error: "Enter a valid Telegram API ID." });
+    }
+    if (apiHash && !/^[a-f0-9]{32}$/i.test(apiHash)) {
+      return res.status(400).json({ ok: false, error: "Telegram API Hash must be 32 hexadecimal characters." });
+    }
+    const current = await TgApiConfig.findOne({ adminId: MAIN_OWNER_ID }).lean();
+    if (!apiHash && !current) return res.status(400).json({ ok: false, error: "Enter your Telegram API Hash." });
+    if (tgPendingAuth.has(String(MAIN_OWNER_ID))) return res.status(409).json({ ok: false, error: "Cancel the current login before changing API credentials." });
+    const update = { apiId, updatedAt: new Date() };
+    if (apiHash) update.apiHashEncrypted = encryptTgSecret(apiHash, "api-hash");
+    await TgApiConfig.findOneAndUpdate(
+      { adminId: MAIN_OWNER_ID },
+      { $set: update },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+    res.json({ ok: true, apiConfig: { apiId, apiHashConfigured: true } });
+  } catch (e) {
+    console.error("TG API config save error:", e.message);
+    res.status(500).json({ ok: false, error: "Could not save Telegram API credentials." });
+  }
+});
+
+app.get("/api/tg/login/status", requireTgManagerOwner, (req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.json({ ok: true, ...(tgLoginStatuses.get(String(MAIN_OWNER_ID)) || { step: "idle", message: "Ready." }) });
+});
+
+app.post("/api/tg/login/start", requireTgManagerOwner, async (req, res) => {
+  const ownerKey = String(MAIN_OWNER_ID);
+  const phone = String(req.body && req.body.phone || "").trim();
+  if (!/^\+[1-9]\d{6,14}$/.test(phone)) return res.status(400).json({ ok: false, error: "Enter a phone number in international format, such as +919876543210." });
+  if (tgPendingAuth.has(ownerKey)) return res.status(409).json({ ok: false, error: "A login is already in progress. Continue it or cancel it first." });
+  const lastStart = tgLoginCooldowns.get(ownerKey) || 0;
+  if (Date.now() - lastStart < 30000) return res.status(429).json({ ok: false, error: "Please wait 30 seconds before requesting another login code." });
+
+  let apiConfig;
+  try { apiConfig = await getAdminTgApi(); }
+  catch (e) { return res.status(500).json({ ok: false, error: "Saved API credentials could not be decrypted. Check TG_ACCOUNT_ENCRYPTION_KEY." }); }
+  if (!apiConfig) return res.status(400).json({ ok: false, error: "Save your Telegram API ID and Hash first." });
+
+  const client = new TelegramClient(new StringSession(""), apiConfig.apiId, apiConfig.apiHash, { connectionRetries: 5 });
+  const auth = { client, phone, resolveCode: null, rejectCode: null, resolvePassword: null, rejectPassword: null, resolveEmailAddress: null, rejectEmailAddress: null, resolveEmailVerification: null, rejectEmailVerification: null, codeAttempts: 0, passwordAttempts: 0, emailAttempts: 0 };
+  tgPendingAuth.set(ownerKey, auth);
+  tgLoginCooldowns.set(ownerKey, Date.now());
+  setTgLoginStatus("starting_login", "Requesting a Telegram login code…");
+
+  (async () => {
+    try {
+      await client.start({
+        phoneNumber: async () => phone,
+        phoneCode: async () => {
+          setTgLoginStatus("waiting_otp", "Telegram sent a login code. Enter it below.");
+          return new Promise((resolve, reject) => { auth.resolveCode = resolve; auth.rejectCode = reject; });
+        },
+        password: async () => {
+          setTgLoginStatus("waiting_2fa", "This account requires its Telegram 2-Step Verification password.");
+          return new Promise((resolve, reject) => { auth.resolvePassword = resolve; auth.rejectPassword = reject; });
+        },
+        emailAddress: async () => {
+          setTgLoginStatus("waiting_email_address", "Telegram requires an email address to continue login.");
+          return new Promise((resolve, reject) => { auth.resolveEmailAddress = resolve; auth.rejectEmailAddress = reject; });
+        },
+        emailVerification: async () => {
+          setTgLoginStatus("waiting_email_code", "Enter the verification code sent to your email.");
+          return new Promise((resolve, reject) => { auth.resolveEmailVerification = resolve; auth.rejectEmailVerification = reject; });
+        },
+        onError: async err => {
+          const message = String(err && (err.errorMessage || err.message) || "Telegram login failed");
+          setTgLoginStatus("starting_login", `Telegram connection: ${message}`);
+          return true;
+        }
+      });
+      const me = await client.getMe();
+      if (!me || !me.id) throw new Error("Telegram did not return an authorized account.");
+      const record = await saveLinkedTgAccount(me, phone, client.session.save());
+      const accountKey = String(record._id);
+      const previous = tgActiveClients.get(accountKey);
+      if (previous && previous !== client) await disconnectTgClient(previous);
+      tgActiveClients.set(accountKey, client);
+      tgPendingAuth.delete(ownerKey);
+      setTgLoginStatus("done", `Connected: ${me.username ? "@" + me.username : (me.firstName || "Telegram account")}`);
+    } catch (err) {
+      if (tgPendingAuth.get(ownerKey) === auth) tgPendingAuth.delete(ownerKey);
+      await disconnectTgClient(client);
+      const cancelled = err && err.message === "CANCELLED";
+      if (!cancelled) {
+        const message = String(err && (err.errorMessage || err.message) || "Telegram login failed").slice(0, 200);
+        console.error("TG login error:", message);
+        setTgLoginStatus("error", message);
+      }
+    }
+  })();
+  res.json({ ok: true, message: "Login started. Check Telegram for the login code." });
+});
+
+app.post("/api/tg/login/otp", requireTgManagerOwner, async (req, res) => {
+  const auth = tgPendingAuth.get(String(MAIN_OWNER_ID));
+  const code = String(req.body && req.body.code || "").replace(/\s+/g, "");
+  if (!auth || !auth.resolveCode) return res.status(400).json({ ok: false, error: "There is no waiting Telegram code request." });
+  if (!/^[A-Za-z0-9-]{3,16}$/.test(code)) return res.status(400).json({ ok: false, error: "Enter the login code exactly as Telegram sent it." });
+  if (++auth.codeAttempts > 5) {
+    await cancelTgLogin();
+    return res.status(429).json({ ok: false, error: "Too many code attempts. Start the login again." });
+  }
+  const resolve = auth.resolveCode;
+  auth.resolveCode = null;
+  auth.rejectCode = null;
+  resolve(code);
+  setTgLoginStatus("verifying_otp", "Verifying login code…");
+  res.json({ ok: true });
+});
+
+app.post("/api/tg/login/2fa", requireTgManagerOwner, async (req, res) => {
+  const auth = tgPendingAuth.get(String(MAIN_OWNER_ID));
+  const password = String(req.body && req.body.password || "");
+  if (!auth || !auth.resolvePassword) return res.status(400).json({ ok: false, error: "There is no waiting 2-Step Verification request." });
+  if (!password || password.length > 256) return res.status(400).json({ ok: false, error: "Enter your Telegram 2-Step Verification password." });
+  if (++auth.passwordAttempts > 5) {
+    await cancelTgLogin();
+    return res.status(429).json({ ok: false, error: "Too many password attempts. Start the login again." });
+  }
+  const resolve = auth.resolvePassword;
+  auth.resolvePassword = null;
+  auth.rejectPassword = null;
+  resolve(password);
+  setTgLoginStatus("verifying_2fa", "Verifying 2-Step Verification…");
+  res.json({ ok: true });
+});
+
+app.post("/api/tg/login/email-address", requireTgManagerOwner, (req, res) => {
+  const auth = tgPendingAuth.get(String(MAIN_OWNER_ID));
+  const email = String(req.body && req.body.email || "").trim();
+  if (!auth || !auth.resolveEmailAddress) return res.status(400).json({ ok: false, error: "There is no waiting email-address request." });
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ ok: false, error: "Enter a valid email address." });
+  const resolve = auth.resolveEmailAddress;
+  auth.resolveEmailAddress = null;
+  auth.rejectEmailAddress = null;
+  resolve(email);
+  setTgLoginStatus("verifying_email", "Submitting email address…");
+  res.json({ ok: true });
+});
+
+app.post("/api/tg/login/email-code", requireTgManagerOwner, async (req, res) => {
+  const auth = tgPendingAuth.get(String(MAIN_OWNER_ID));
+  const code = String(req.body && req.body.code || "").replace(/\s+/g, "");
+  if (!auth || !auth.resolveEmailVerification) return res.status(400).json({ ok: false, error: "There is no waiting email verification request." });
+  if (!/^[A-Za-z0-9-]{3,16}$/.test(code)) return res.status(400).json({ ok: false, error: "Enter the email verification code." });
+  if (++auth.emailAttempts > 5) {
+    await cancelTgLogin();
+    return res.status(429).json({ ok: false, error: "Too many email-code attempts. Start the login again." });
+  }
+  const resolve = auth.resolveEmailVerification;
+  auth.resolveEmailVerification = null;
+  auth.rejectEmailVerification = null;
+  resolve(code);
+  setTgLoginStatus("verifying_email", "Verifying email code…");
+  res.json({ ok: true });
+});
+
+app.post("/api/tg/login/cancel", requireTgManagerOwner, async (req, res) => {
+  await cancelTgLogin();
+  res.json({ ok: true });
+});
+
+app.post("/api/tg/import", requireTgManagerOwner, async (req, res) => {
+  const session = String(req.body && req.body.session || "").trim();
+  if (!session || session.length > 10000) return res.status(400).json({ ok: false, error: "Paste a valid StringSession (maximum 10,000 characters)." });
+  let apiConfig;
+  try { apiConfig = await getAdminTgApi(); }
+  catch (e) { return res.status(500).json({ ok: false, error: "Saved API credentials could not be decrypted. Check TG_ACCOUNT_ENCRYPTION_KEY." }); }
+  if (!apiConfig) return res.status(400).json({ ok: false, error: "Save your Telegram API ID and Hash first." });
+
+  const client = new TelegramClient(new StringSession(session), apiConfig.apiId, apiConfig.apiHash, { connectionRetries: 5 });
+  try {
+    await client.connect();
+    if (!await client.isUserAuthorized()) throw new Error("This StringSession is not authorized or has expired.");
+    const me = await client.getMe();
+    if (!me || !me.id) throw new Error("Telegram did not return an authorized account.");
+    const record = await saveLinkedTgAccount(me, me.phone || "", client.session.save());
+    const accountKey = String(record._id);
+    const previous = tgActiveClients.get(accountKey);
+    if (previous && previous !== client) await disconnectTgClient(previous);
+    tgActiveClients.set(accountKey, client);
+    res.json({ ok: true, message: `Imported and connected ${me.username ? "@" + me.username : (me.firstName || "Telegram account")}.` });
+  } catch (e) {
+    await disconnectTgClient(client);
+    res.status(400).json({ ok: false, error: String(e && e.message || "Could not import this session.").slice(0, 220) });
+  }
+});
+
+app.post("/api/tg/auto-import", requireTgManagerOwner, async (req, res) => {
+  try {
+    const apiConfig = await getAdminTgApi();
+    if (!apiConfig) return res.status(400).json({ ok: false, error: "Save your Telegram API ID and Hash first." });
+    const rows = await LinkedTelegramAccount.find({ adminId: MAIN_OWNER_ID }).sort({ createdAt: -1 }).limit(20).lean();
+    let connected = 0;
+    const failures = [];
+    for (const row of rows) {
+      const accountKey = String(row._id);
+      if (tgActiveClients.has(accountKey)) continue;
+      let client;
+      try {
+        const session = decryptTgSecret(row.sessionEncrypted, `session:${row.telegramUserId}`);
+        client = new TelegramClient(new StringSession(session), apiConfig.apiId, apiConfig.apiHash, { connectionRetries: 3 });
+        await client.connect();
+        if (!await client.isUserAuthorized()) throw new Error("Session expired; sign in again.");
+        tgActiveClients.set(accountKey, client);
+        connected++;
+      } catch (e) {
+        await disconnectTgClient(client);
+        failures.push(`${row.username ? "@" + row.username : row.firstName || "Account"}: ${String(e && e.message || "Failed").slice(0, 100)}`);
+      }
+    }
+    res.json({ ok: true, connected, failures, message: connected ? `Activated ${connected} saved account${connected === 1 ? "" : "s"}.` : "No saved accounts needed activation." });
+  } catch (e) {
+    console.error("TG auto-import error:", e.message);
+    res.status(500).json({ ok: false, error: "Could not activate saved Telegram sessions." });
+  }
+});
+
+app.post("/api/tg/accounts/:id/visibility", requireTgManagerOwner, async (req, res) => {
+  const id = String(req.params.id || "");
+  if (!/^[a-f0-9]{24}$/i.test(id)) return res.status(400).json({ ok: false, error: "Invalid account ID." });
+  const hidden = req.body && req.body.hidden;
+  if (typeof hidden !== "boolean") return res.status(400).json({ ok: false, error: "Choose whether the account should be hidden." });
+  try {
+    const account = await LinkedTelegramAccount.findOneAndUpdate(
+      { _id: id, adminId: MAIN_OWNER_ID }, { $set: { isHidden: hidden, updatedAt: new Date() } }, { new: true }
+    ).lean();
+    if (!account) return res.status(404).json({ ok: false, error: "Linked account was not found." });
+    res.json({ ok: true, hidden: !!account.isHidden });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: "Could not update account visibility." });
+  }
+});
+
+app.delete("/api/tg/accounts/:id", requireTgManagerOwner, async (req, res) => {
+  const id = String(req.params.id || "");
+  if (!/^[a-f0-9]{24}$/i.test(id)) return res.status(400).json({ ok: false, error: "Invalid account ID." });
+  try {
+    const client = tgActiveClients.get(id);
+    if (client) await disconnectTgClient(client);
+    tgActiveClients.delete(id);
+    const result = await LinkedTelegramAccount.deleteOne({ _id: id, adminId: MAIN_OWNER_ID });
+    if (!result.deletedCount) return res.status(404).json({ ok: false, error: "Linked account was not found." });
+    res.json({ ok: true });
+  } catch (e) {
+    console.error("TG account removal error:", e.message);
+    res.status(500).json({ ok: false, error: "Could not remove the linked account." });
+  }
+});
 
 // ============================================================
 // 📱 MINI APP APIs — USER
@@ -6261,6 +6927,77 @@ async function miniAppUserHistory(req, res) {
 app.get("/miniapp/api/user/:userId/history", miniAppUserHistory);
 app.get("/miniapp/api/user-history/:userId", miniAppUserHistory);
 
+function stripMiniAppNotificationMarkup(value) {
+  return String(value || "")
+    .replace(/<br\s*\/?\s*>/gi, "\n")
+    .replace(/<\/(p|div|li|blockquote)>/gi, "\n")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n[ \t]+/g, "\n")
+    .trim()
+    .slice(0, 4000);
+}
+app.get("/miniapp/api/user/:userId/notifications", async (req, res) => {
+  try {
+    var uid = parseMiniAppUserId(req.params.userId);
+    if (!uid) return res.status(400).json({ success: false, error: "Invalid user" });
+    if (!assertMiniAppOwnership(req, res, uid)) return;
+    var results = await Promise.all([
+      MiniAppNotificationState.findOne({ userId: uid }).lean(),
+      Broadcast.find({ status: { $in: ["Completed", "Partial"] }, sentCount: { $gt: 0 }, notificationsStored: { $ne: true } }).sort({ createdAt: -1 }).limit(30).lean(),
+      MiniAppNotification.find({ userId: uid }).sort({ createdAt: -1 }).limit(150).lean()
+    ]);
+    var state = results[0] || { readIds: [], dismissedIds: [] };
+    var broadcasts = results[1] || [];
+    var credits = results[2] || [];
+    var readIds = new Set(state.readIds || []);
+    var dismissedIds = new Set(state.dismissedIds || []);
+    var notifications = [];
+    broadcasts.forEach(function(item) {
+      var id = "broadcast:" + String(item.broadcastId);
+      if (dismissedIds.has(id)) return;
+      var message = stripMiniAppNotificationMarkup(item.content || "");
+      if (!message) message = item.messageType === "forward" ? "A new message was shared from the bot." : "A new " + String(item.messageType || "") + " announcement was sent by the bot.";
+      notifications.push({ id: id, type: "broadcast", title: "Bot announcement", message: message, amount: null, createdAt: item.createdAt, read: readIds.has(id) });
+    });
+    credits.forEach(function(item) {
+      var id = "notice:" + String(item._id);
+      if (dismissedIds.has(id)) return;
+      notifications.push({ id: id, type: item.type === "broadcast" ? "broadcast" : "balance", title: stripMiniAppNotificationMarkup(item.title || "Balance received"), message: stripMiniAppNotificationMarkup(item.message || "Balance was added to your account."), amount: Number(item.amount) || 0, createdAt: item.createdAt, read: readIds.has(id) });
+    });
+    notifications.sort(function(a, b) { return new Date(b.createdAt || 0) - new Date(a.createdAt || 0); });
+    notifications = notifications.slice(0, 250);
+    res.json({ success: true, notifications: notifications, unreadCount: notifications.filter(function(item) { return !item.read; }).length });
+  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/user/:userId/notifications/action", async (req, res) => {
+  try {
+    var uid = parseMiniAppUserId(req.params.userId);
+    if (!uid) return res.status(400).json({ success: false, error: "Invalid user" });
+    if (!assertMiniAppOwnership(req, res, uid)) return;
+    var body = req.body || {};
+    var action = String(body.action || "");
+    if (action !== "read" && action !== "dismiss") return res.status(400).json({ success: false, error: "Invalid notification action" });
+    var ids = (Array.isArray(body.ids) ? body.ids : [body.id]).map(function(id) { return String(id || ""); }).filter(function(id) { return /^(notice:[a-f0-9]{24}|broadcast:[A-Za-z0-9_-]{1,40})$/i.test(id); }).slice(0, 250);
+    if (!ids.length) return res.status(400).json({ success: false, error: "No valid notifications selected" });
+    var additions = { readIds: { $each: ids } };
+    if (action === "dismiss") additions.dismissedIds = { $each: ids };
+    await MiniAppNotificationState.findOneAndUpdate(
+      { userId: uid },
+      { $setOnInsert: { userId: uid }, $set: { updatedAt: new Date() }, $addToSet: additions },
+      { upsert: true, new: true }
+    );
+    res.json({ success: true });
+  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+});
+
 app.get("/miniapp/api/config", async (req, res) => {
   try {
     var cfgMin = Number(await getConfig("min_withdraw", 0)) || 0;
@@ -6268,25 +7005,52 @@ app.get("/miniapp/api/config", async (req, res) => {
     var config = {
       appLogo: await getConfig("app_logo", "Task Earn Bot"),
       appName: await getConfig("app_logo", "Task Earn Bot"),
-      botUsername: (await getConfig("bot_username", "")) || (bot.botInfo ? bot.botInfo.username : ""),
+      botUsername: (bot.botInfo && bot.botInfo.username) || (await getConfig("bot_username", "")),
       minWithdraw: cfgMin > 0 ? cfgMin : 10,
       maxWithdraw: cfgMax > 0 ? cfgMax : 10000,
       supportUsername: await getConfig("support_username", "Not Set"),
       ownerId: await getConfig("owner_id", MAIN_OWNER_ID),
       addFundEnabled: await getAddFundEnabled(),
       withdrawEnabled: (await getConfig("withdraw_enabled", true)) !== false,
+      withdrawMethods: [],
+      botFund: null,
       btn_home: await getConfig("btn_home", "HOME"),
       btn_task: await getConfig("btn_task", "TASK"),
       btn_pay: await getConfig("btn_pay", "PAY"),
       btn_profile: await getConfig("btn_profile", "PROFILE")
     };
+    config.withdrawMethods = await getMiniAppWithdrawMethods();
+    var liveFund = await LiveFund.findOne({ key: "main_fund" }).lean();
+    if (liveFund && liveFund.isActive) {
+      config.botFund = {
+        running: Math.max(0, (Number(liveFund.totalFund) || 0) - (Number(liveFund.usedFund) || 0))
+      };
+    }
     res.json({ success: true, config: config });
   } catch (e) { res.json({ success: false, error: e.message }); }
 });
 
 app.get("/miniapp/api/tasks", async (req, res) => {
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate");
   try {
     var tasks = await Task.find({ isActive: { $ne: false }, isComplete: true }).sort({ createdAt: -1 }).lean();
+    // TaskSubmission is the approval source of truth. Merge approved submissions
+    // into completedUsers so bot/channel approvals are reflected even if an older
+    // partial failure skipped the denormalized Task update.
+    if (tasks.length) {
+      var taskIds = tasks.map(function(task) { return task.taskId; });
+      var approved = await TaskSubmission.find({ taskId: { $in: taskIds }, status: "Approved" }).select("taskId userId").lean();
+      var completedByTask = new Map();
+      approved.forEach(function(submission) {
+        var ids = completedByTask.get(submission.taskId) || new Set();
+        ids.add(Number(submission.userId));
+        completedByTask.set(submission.taskId, ids);
+      });
+      tasks.forEach(function(task) {
+        var ids = completedByTask.get(task.taskId);
+        if (ids) task.completedUsers = Array.from(new Set([...(task.completedUsers || []).map(Number), ...ids]));
+      });
+    }
     res.json({ success: true, tasks: tasks });
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
@@ -6317,13 +7081,16 @@ app.get("/miniapp/api/payment-methods/:userId", async (req, res) => {
     if (!assertMiniAppOwnership(req, res, uid)) return;
     var user = await User.findOne({ userId: uid }).lean();
     if (!user) return res.json({ success: false, error: "User not found" });
-    var methods = [
-      { name: "Wallet", icon: "👛", value: user.walletNumber || user.walletAccount || "Not Set" },
-      { name: "UPI", icon: "⚡", value: user.upiId || "Not Set" },
-      { name: "Bank", icon: "🏦", value: (user.bankAccNo && user.bankAccNo !== "Not Set") ? (user.bankAccNo + " (" + (user.bankIfsc || "") + ")") : "Not Set" },
-      { name: "Amazon", icon: "📧", value: user.amazonEmail || "Not Set" },
-      { name: "Redeem Code", icon: "🎁", value: user.redeemCodeAddr || "Not Set" }
-    ];
+    var activeMethods = await getMiniAppWithdrawMethods();
+    var methods = activeMethods.map(function(method) {
+      return {
+        name: method.name,
+        icon: method.icon,
+        key: method.key,
+        detailsKey: method.detailsKey,
+        value: getMiniAppPaymentDetail(user, method.detailsKey)
+      };
+    });
     res.json({ success: true, methods: methods });
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
@@ -6420,21 +7187,27 @@ app.post("/miniapp/api/withdraw", async (req, res) => {
     var body = req.body || {};
     var uid = parseMiniAppUserId(body.userId);
     var amt = parseFloat(body.amount);
-    var methodKey = String(body.method || "").trim().toLowerCase();
+    var rawMethodKey = String(body.method || "").trim();
+    var methodKey = rawMethodKey.toLowerCase();
     if (!uid) return res.json({ success: false, error: "Invalid user" });
     if (!assertMiniAppOwnership(req, res, uid)) return;
-    var methodMap = { upi: "upi", bank: "bank", wallet: "wallet", amazon: "amazon", redeem: "redeem" };
-    var mappedKey = methodMap[methodKey];
-    if (!mappedKey) return res.json({ success: false, error: "Invalid method" });
+    if (isNaN(amt) || amt <= 0) return res.json({ success: false, error: "Invalid amount" });
     var withdrawEnabled = await getConfig("withdraw_enabled", true);
     if (withdrawEnabled === false && !(await isAdmin(uid))) return res.json({ success: false, error: "Withdrawals are currently disabled" });
+    if (methodKey.indexOf("auto_upi:") === 0) {
+      var autoResult = await submitMiniAppAutoUpiWithdrawal(uid, amt, rawMethodKey.substring("auto_upi:".length));
+      return res.json(autoResult);
+    }
+    var methodMap = { upi: "upi", bank: "bank", amazon: "amazon", redeem: "redeem" };
+    var mappedKey = methodMap[methodKey];
+    if (!mappedKey) return res.json({ success: false, error: "Invalid method" });
     var user = await User.findOne({ userId: uid });
     if (!user) return res.json({ success: false, error: "User not found" });
     if (user.isBanned) return res.json({ success: false, error: "You are banned from using this bot." });
     if (isNaN(amt) || amt <= 0) return res.json({ success: false, error: "Invalid amount" });
     var ws = null;
-    if (["upi", "bank", "amazon", "redeem"].indexOf(mappedKey) >= 0) ws = await WithdrawSettings.findOne({ method: mappedKey }).lean();
-    if (ws && ws.isActive === false) return res.json({ success: false, error: mappedKey.toUpperCase() + " withdrawals are disabled" });
+    ws = await WithdrawSettings.findOne({ method: mappedKey }).lean();
+    if (!ws || ws.isActive !== true) return res.json({ success: false, error: mappedKey.toUpperCase() + " withdrawals are disabled" });
     var limits = await getMiniAppWithdrawLimits(ws);
     if (limits.minW > 0 && amt < limits.minW) return res.json({ success: false, error: "Minimum withdrawal is " + RUPEE + limits.minW });
     if (limits.maxW > 0 && amt > limits.maxW) return res.json({ success: false, error: "Maximum withdrawal is " + RUPEE + limits.maxW });
@@ -6823,6 +7596,7 @@ app.post("/miniapp/api/admin/reject-af/:id", async (req, res) => {
 });
 
 app.get("/miniapp/api/admin/pending-submissions", async (req, res) => {
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate");
   try {
     var adminId = await requireMiniAppAdmin(req, res);
     if (!adminId) return;
@@ -7098,13 +7872,21 @@ app.post("/miniapp/api/admin/broadcast", async (req, res) => {
     var message = String(body.message || body.text || "").trim();
     if (!message) return res.json({ success: false, error: "Enter a message" });
     var users = await User.find({}).select("userId").lean();
-    var sent = 0, failed = 0;
+    var sent = 0, failed = 0, successfulUserIds = [];
     for (var i = 0; i < users.length; i++) {
       try {
         await bot.api.sendMessage(users[i].userId, message, { parse_mode: "HTML" });
         sent++;
+        successfulUserIds.push(users[i].userId);
       } catch (e) { failed++; }
     }
+    var broadcastId = "MA" + Date.now().toString(36).toUpperCase() + Math.floor(Math.random() * 10000).toString(36).toUpperCase();
+    var broadcastNotificationsStored = await storeMiniAppBroadcastNotifications(successfulUserIds, broadcastId, message, "text");
+    await Broadcast.create({
+      broadcastId: broadcastId, adminId: adminId, adminName: "Mini App Admin", messageType: "text",
+      content: message, sentCount: sent, failedCount: failed, totalCount: users.length,
+      status: failed === 0 ? "Completed" : "Partial", notificationsStored: broadcastNotificationsStored
+    });
     await logAdminAction(adminId, "MiniApp Admin", "Broadcast Sent", "Sent: " + sent + ", Failed: " + failed, 0, null);
     res.json({ success: true, sent: sent, failed: failed });
   } catch (e) { res.json({ success: false, error: e.message }); }
@@ -7152,6 +7934,8 @@ mongoose.connect(MONGO_URI).then(async function() {
     await Channel.collection.createIndex({ channelId: 1 }, { unique: true });
     await AutoUpi.collection.createIndex({ gatewayId: 1 }, { unique: true });
     await AutoBank.collection.createIndex({ gatewayId: 1 }, { unique: true });
+    await TgApiConfig.collection.createIndex({ adminId: 1 }, { unique: true });
+    await LinkedTelegramAccount.collection.createIndex({ adminId: 1, telegramUserId: 1 }, { unique: true });
     console.log("MongoDB indexes created!");
   } catch (e) { console.log("Index creation:", e.message); }
   await preloadAllConfigs();

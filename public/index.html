@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>TASK EARN BOT</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=home-premium-notifications-1">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="miniapp.js"></script>
 <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.js"></script>
@@ -781,6 +781,137 @@
   transform: scale(0.97);
 }
 
+/* PREMIUM HOME REDESIGN — monochrome glass, compact ATM-style identity card. */
+html,body { background:#030303 !important;color:#eee !important; }
+.iphone-frame { max-width:480px;border-color:rgba(255,255,255,.045);box-shadow:0 0 70px rgba(255,255,255,.025); }
+.app { padding:18px 15px 140px; }
+.home-topbar { display:flex;align-items:center;justify-content:space-between;margin:0 0 14px;padding:2px 1px; }
+.home-brand { display:flex;align-items:center;gap:10px; }
+.home-brand-mark { display:grid;place-items:center;width:37px;height:37px;border:1px solid rgba(255,255,255,.17);border-radius:12px;background:linear-gradient(145deg,rgba(255,255,255,.13),rgba(255,255,255,.035));box-shadow:inset 0 1px rgba(255,255,255,.12); }
+.home-brand-mark svg { width:17px;height:17px;stroke:#f4f4f4; }
+.home-brand strong { display:block;color:#f3f3f3;font-size:11px;font-weight:900;letter-spacing:1px; }
+.home-brand small { display:block;margin-top:3px;color:#888;font-size:8px;font-weight:800;letter-spacing:1.4px; }
+.notification-button { position:relative;display:grid;place-items:center;width:39px;height:39px;border:1px solid rgba(255,255,255,.16);border-radius:13px;background:linear-gradient(145deg,rgba(255,255,255,.11),rgba(255,255,255,.035));color:#eee;box-shadow:inset 0 1px rgba(255,255,255,.1),0 6px 14px rgba(0,0,0,.25);cursor:pointer; }
+.notification-button svg { width:17px;height:17px;stroke:#eee; }
+.notification-button:active { transform:scale(.94); }
+.notification-dot { position:absolute;top:6px;right:6px;width:8px;height:8px;border:1.5px solid #090909;border-radius:50%;background:#ff3b45;box-shadow:0 0 9px rgba(255,59,69,.75); }
+.member-card { perspective:1200px;min-height:286px;margin:0 0 13px;touch-action:pan-y; }
+.member-card-inner { position:relative;min-height:286px;transform-style:preserve-3d;transition:transform .72s cubic-bezier(.2,.75,.25,1); }
+.member-card-inner.is-flipped { transform:rotateY(180deg); }
+.member-card-face { position:absolute;inset:0;min-height:286px;padding:15px;border:1px solid rgba(255,255,255,.17);border-radius:21px;background:radial-gradient(ellipse at 0 0,rgba(255,255,255,.13),transparent 53%),radial-gradient(ellipse at 100% 100%,rgba(255,255,255,.045),transparent 48%),linear-gradient(145deg,rgba(25,25,25,.97),rgba(4,4,4,.99));backdrop-filter:blur(24px) saturate(130%);-webkit-backdrop-filter:blur(24px) saturate(130%);box-shadow:inset 0 1px rgba(255,255,255,.15),0 18px 38px rgba(0,0,0,.56);backface-visibility:hidden;-webkit-backface-visibility:hidden;overflow:hidden; }
+.member-card-face::after { content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(120deg,transparent 0%,rgba(255,255,255,.045) 42%,transparent 57%);opacity:.65; }
+.member-card-front { display:flex;flex-direction:column; }
+.member-card-back { transform:rotateY(180deg);display:flex;flex-direction:column; }
+.member-card-topline { position:relative;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:10px; }
+.member-card-brand { display:flex;align-items:center;gap:8px; }
+.member-card-chip { display:grid;place-items:center;width:31px;height:31px;border:1px solid rgba(255,255,255,.18);border-radius:10px;background:rgba(255,255,255,.075); }
+.member-card-chip svg { width:15px;height:15px;stroke:#eee; }
+.member-card-brand b { display:block;color:#f3f3f3;font-size:9px;font-weight:900;letter-spacing:1px; }
+.member-card-brand small { display:block;margin-top:3px;color:#888;font-size:7px;font-weight:800;letter-spacing:1.3px; }
+.member-card-tools { display:flex;align-items:center;gap:6px; }
+.refresh-icon-btn,.member-card-flip { display:grid;place-items:center;width:32px;height:32px;border:1px solid rgba(255,255,255,.15);border-radius:10px;background:rgba(255,255,255,.06);color:#eee;cursor:pointer; }
+.refresh-icon-btn .icon,.member-card-flip svg { width:14px;height:14px;stroke:#eee; }
+.refresh-icon-btn:active,.member-card-flip:active { transform:scale(.92);background:rgba(255,255,255,.14); }
+.member-identity-row { position:relative;z-index:1;display:flex;align-items:center;gap:10px;margin:16px 0 12px; }
+.member-identity-row .avatar { width:43px;height:43px;flex:0 0 43px;border:1px solid rgba(255,255,255,.4);border-radius:13px;background:rgba(255,255,255,.08);box-shadow:0 0 16px rgba(255,255,255,.08); }
+.member-identity-row .avatar .icon { width:21px;height:21px;stroke:#eee; }
+.member-identity-copy { flex:1;min-width:0; }
+.member-identity-copy .username { overflow:hidden;color:#f5f5f5;font-size:14px;font-weight:850;letter-spacing:.1px;text-overflow:ellipsis;white-space:nowrap; }
+.member-identity-copy .userid { margin-top:4px;color:#999;opacity:1;font-size:10px;letter-spacing:.25px; }
+.member-contactless { transform:rotate(90deg); }
+.member-contactless svg { width:19px;height:19px;stroke:#999; }
+.member-balance-row { position:relative;z-index:1;display:flex;align-items:flex-end;justify-content:space-between;gap:8px;margin:0 0 12px;padding-top:10px;border-top:1px solid rgba(255,255,255,.1); }
+.member-balance-label { color:#999;font-size:8px;font-weight:850;letter-spacing:1.4px; }
+.member-balance-row .balance { margin:4px 0 0;color:#fff;font-size:27px;font-weight:850;line-height:1.05;letter-spacing:-.8px;text-shadow:0 0 14px rgba(255,255,255,.2); }
+.member-currency { margin-bottom:2px;padding:4px 6px;border:1px solid rgba(255,255,255,.12);border-radius:7px;color:#bbb;font-size:7px;font-weight:900;letter-spacing:.7px; }
+.member-card-actions { position:relative;z-index:1;display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:auto; }
+.member-card-actions.single { grid-template-columns:1fr; }
+.member-card-actions .addfund-btn,.member-card-actions .withdraw-btn { width:100%;min-height:37px;margin:0;padding:8px 9px;border:1px solid rgba(255,255,255,.18);border-radius:11px;background:linear-gradient(135deg,#f2f2f2,#c8c8c8);color:#111;font-size:9px;font-weight:900;letter-spacing:.6px;box-shadow:0 5px 14px rgba(0,0,0,.3); }
+.member-card-actions .addfund-btn .icon,.member-card-actions .withdraw-btn .icon { width:14px;height:14px;stroke:#111; }
+.member-card-actions .withdraw-btn { background:rgba(255,255,255,.075);color:#f2f2f2;border-color:rgba(255,255,255,.19); }
+.member-card-actions .withdraw-btn .icon { stroke:#eee; }
+.withdraw-modal { background:rgba(0,0,0,.9); }
+.withdraw-modal-content { border:1px solid rgba(255,255,255,.17);border-bottom:0;background:radial-gradient(ellipse at 0 0,rgba(255,255,255,.09),transparent 52%),linear-gradient(155deg,rgba(20,20,20,.99),rgba(3,3,3,.995));box-shadow:0 -14px 54px rgba(255,255,255,.035),0 -24px 80px rgba(0,0,0,.94),inset 0 1px rgba(255,255,255,.11); }
+.withdraw-modal-content::before { background:rgba(255,255,255,.35); }
+.withdraw-modal-content .modal-title { background:linear-gradient(135deg,#fff,#bdbdbd);-webkit-background-clip:text;background-clip:text;filter:drop-shadow(0 0 12px rgba(255,255,255,.15)); }
+.withdraw-modal-content .modal-title .icon,.withdraw-modal-content .modal-section-title .icon { stroke:#eee; }
+.withdraw-modal-content .modal-section-title { color:#aaa; }
+.withdraw-modal-content .modal-section-title::after { background:linear-gradient(90deg,rgba(255,255,255,.2),transparent); }
+.withdraw-modal-content .modal-method-btn { border-color:rgba(255,255,255,.13);background:linear-gradient(145deg,rgba(255,255,255,.06),rgba(255,255,255,.015));color:#ddd; }
+.withdraw-modal-content .modal-method-btn .mi .icon { stroke:#bbb; }
+.withdraw-modal-content .modal-method-btn.selected { border-color:rgba(255,255,255,.46);background:linear-gradient(145deg,rgba(255,255,255,.14),rgba(255,255,255,.045));color:#fff;box-shadow:0 0 20px rgba(255,255,255,.08),inset 0 1px rgba(255,255,255,.1); }
+.withdraw-modal-content .modal-method-btn.selected .mi .icon { stroke:#fff;filter:drop-shadow(0 0 8px rgba(255,255,255,.25)); }
+.withdraw-modal-content .modal-amount-wrap,.withdraw-modal-content .modal-link-input { border-color:rgba(255,255,255,.15);background:rgba(0,0,0,.46);color:#f5f5f5; }
+.withdraw-modal-content .modal-amount-wrap .rupee,.withdraw-modal-content .modal-amount-wrap input { color:#fff; }
+.withdraw-modal-content .modal-max-btn,.withdraw-modal-content .modal-quick-amounts button,.withdraw-modal-content .modal-link-save { border-color:rgba(255,255,255,.16);background:rgba(255,255,255,.07);color:#eee; }
+.withdraw-modal-content .modal-quick-amounts button.selected { border-color:rgba(255,255,255,.5);background:rgba(255,255,255,.16);color:#fff; }
+.withdraw-modal-content .modal-amount-info,.withdraw-modal-content .modal-balance-label { color:#999; }
+.withdraw-modal-content .modal-amount-info b,.withdraw-modal-content .modal-balance-value { color:#f3f3f3; }
+.withdraw-modal-content .modal-success-icon { border-color:rgba(255,255,255,.23);background:rgba(255,255,255,.08);color:#fff; }
+.withdraw-modal-content .modal-success-icon svg { stroke:#fff; }
+.withdraw-modal-content .modal-success-amount-box { border-color:rgba(255,255,255,.14);background:rgba(255,255,255,.045); }
+.withdraw-modal-content .modal-success-amount-value { color:#fff; }
+.home-withdraw-min { position:relative;z-index:1;margin-top:7px;color:#888;font-size:8px;text-align:center; }
+.withdraw-swipe { --swipe-progress:0%;position:relative;display:flex;align-items:center;height:58px;margin-top:16px;padding:5px;border:1px solid rgba(255,255,255,.17);border-radius:16px;background:linear-gradient(120deg,rgba(255,255,255,.095),rgba(255,255,255,.025));box-shadow:inset 0 1px rgba(255,255,255,.08),0 10px 22px rgba(0,0,0,.24);overflow:hidden;touch-action:pan-y;user-select:none; }
+.withdraw-swipe::before { content:"";position:absolute;inset:0 auto 0 0;width:var(--swipe-progress);background:linear-gradient(90deg,rgba(255,255,255,.16),rgba(255,255,255,.025));pointer-events:none; }
+.withdraw-swipe-label { position:absolute;inset:0;display:grid;place-items:center;color:#ddd;font-size:10px;font-weight:850;letter-spacing:1.8px;pointer-events:none; }
+.withdraw-swipe-thumb { position:relative;z-index:1;display:grid;place-items:center;width:46px;height:46px;flex:0 0 46px;padding:0;border:1px solid rgba(255,255,255,.82);border-radius:12px;background:linear-gradient(145deg,#fafafa,#c9c9c9);color:#111;box-shadow:0 5px 15px rgba(0,0,0,.35),inset 0 1px rgba(255,255,255,.8);touch-action:none; }
+.withdraw-swipe-thumb svg { width:19px;height:19px;stroke:#111; }
+.withdraw-swipe-thumb:disabled { opacity:.72; }
+.withdraw-swipe.is-complete { border-color:rgba(255,255,255,.46); }
+.member-back-content { position:relative;z-index:1;display:flex;flex-direction:column;gap:7px;margin-top:21px; }
+.member-back-label { color:#929292;font-size:8px;font-weight:850;letter-spacing:1.4px; }
+.member-back-content strong { overflow:hidden;color:#f5f5f5;font-size:17px;text-overflow:ellipsis;white-space:nowrap; }
+.member-back-content code { color:#ddd;font-family:'SF Mono',monospace;font-size:13px;letter-spacing:.6px; }
+.member-back-balance { display:flex;justify-content:space-between;align-items:center;margin-top:8px;padding:11px 12px;border:1px solid rgba(255,255,255,.11);border-radius:12px;background:rgba(255,255,255,.045); }
+.member-back-balance span { color:#999;font-size:8px;font-weight:850;letter-spacing:.8px; }
+.member-back-balance b { color:#f4f4f4;font-size:17px; }
+.member-card-back-footer { position:relative;z-index:1;display:flex;align-items:center;gap:6px;margin-top:auto;color:#8b8b8b;font-size:7px;font-weight:850;letter-spacing:1px; }
+.member-card-back-footer svg { width:12px;height:12px;stroke:#aaa; }
+.home-fund-card,.linked-card,.payment-card,.activity-item { background:linear-gradient(145deg,rgba(22,22,22,.87),rgba(5,5,5,.96));border-color:rgba(255,255,255,.12);box-shadow:inset 0 1px rgba(255,255,255,.06),0 9px 22px rgba(0,0,0,.34); }
+.linked-label,.home-fund-label,.payment-card .section-title,.section-title-big { color:#e4e4e4;opacity:1;text-shadow:none; }
+.linked-status,.home-fund-value,.home-fund-currency,.payment-item,.payment-item span,.activity-title,.activity-meta { color:#ddd; }
+.linked-icon,.home-fund-icon,.activity-icon { background:rgba(255,255,255,.065);border-color:rgba(255,255,255,.14); }
+.linked-icon svg,.home-fund-icon svg,.activity-icon .icon,.section-title-big .icon { stroke:#eee; }
+.change-btn,.view-all { background:rgba(255,255,255,.075);border-color:rgba(255,255,255,.16);color:#eee; }
+.view-all .icon { stroke:#eee; }
+.activity-item { border-radius:14px; }
+.activity-amount.positive { color:#f5f5f5;text-shadow:0 0 10px rgba(255,255,255,.2); }
+.activity-amount.negative { color:#ff7777;text-shadow:0 0 10px rgba(255,100,100,.22); }
+.bottom-nav.glass-nav { border-color:rgba(255,255,255,.13);background:rgba(9,9,9,.91);box-shadow:0 -8px 24px rgba(0,0,0,.55); }
+.bottom-nav .nav-item { color:#888; }
+.bottom-nav .nav-item.active { color:#f4f4f4; }
+.bottom-nav .nav-item.active .nav-icon { background:rgba(255,255,255,.1); }
+.bottom-nav .nav-label { color:inherit; }
+.notification-overlay { position:fixed;inset:0;z-index:100002;display:none;align-items:flex-end;justify-content:center;padding:0;background:rgba(0,0,0,.72);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px); }
+.notification-overlay.active { display:flex; }
+.notification-sheet { display:flex;flex-direction:column;width:min(100%,480px);max-height:min(82vh,720px);padding:10px 16px calc(18px + env(safe-area-inset-bottom,0px));border:1px solid rgba(255,255,255,.16);border-bottom:0;border-radius:25px 25px 0 0;background:radial-gradient(ellipse at 0 0,rgba(255,255,255,.1),transparent 55%),linear-gradient(160deg,#171717,#050505);box-shadow:0 -18px 55px rgba(0,0,0,.7); }
+.notification-sheet-grabber { align-self:center;width:38px;height:4px;margin:1px 0 15px;border-radius:9px;background:rgba(255,255,255,.28); }
+.notification-sheet-header { display:flex;align-items:center;justify-content:space-between;gap:12px; }
+.notification-eyebrow { color:#929292;font-size:8px;font-weight:900;letter-spacing:1.5px; }
+.notification-sheet-header h2 { margin-top:3px;color:#f4f4f4;font-size:20px;font-weight:850; }
+.notification-close { display:grid;place-items:center;width:34px;height:34px;border:1px solid rgba(255,255,255,.14);border-radius:11px;background:rgba(255,255,255,.06);color:#eee; }
+.notification-close svg { width:16px;height:16px;stroke:#eee; }
+.notification-subtitle { margin:6px 0 12px;color:#929292;font-size:10px;line-height:1.4; }
+.notification-list { min-height:80px;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:0 1px 12px; }
+.notification-empty { padding:35px 12px;color:#858585;font-size:11px;text-align:center; }
+.notification-empty p { margin-top:8px;color:#858585; }
+.notification-item { position:relative;display:grid;grid-template-columns:34px minmax(0,1fr) 30px;gap:9px;align-items:start;margin:0 0 8px;padding:11px;border:1px solid rgba(255,255,255,.11);border-radius:14px;background:linear-gradient(135deg,rgba(255,255,255,.065),rgba(255,255,255,.025));transition:opacity .2s,transform .2s;touch-action:pan-y; }
+.notification-item.unread { border-color:rgba(255,255,255,.24);background:linear-gradient(135deg,rgba(255,255,255,.105),rgba(255,255,255,.035)); }
+.notification-icon { display:grid;place-items:center;width:32px;height:32px;border:1px solid rgba(255,255,255,.13);border-radius:10px;background:rgba(255,255,255,.06); }
+.notification-icon svg { width:15px;height:15px;stroke:#eee; }
+.notification-copy { min-width:0; }
+.notification-copy-head { display:flex;align-items:center;gap:6px; }
+.notification-copy strong { overflow:hidden;color:#f2f2f2;font-size:11px;font-weight:850;text-overflow:ellipsis;white-space:nowrap; }
+.notification-unread-mark { width:6px;height:6px;flex:0 0 6px;border-radius:50%;background:#ff4650;box-shadow:0 0 7px rgba(255,70,80,.6); }
+.notification-copy p { margin:5px 0 6px;color:#b2b2b2;font-size:10px;line-height:1.45;overflow-wrap:anywhere;white-space:pre-wrap; }
+.notification-copy time { color:#777;font-size:8px; }
+.notification-item-amount { display:block;margin-top:4px;color:#f5f5f5;font-size:10px;font-weight:850; }
+.notification-dismiss { display:grid;place-items:center;width:28px;height:28px;border:1px solid rgba(255,255,255,.1);border-radius:9px;background:rgba(255,255,255,.04);color:#aaa;cursor:pointer; }
+.notification-dismiss svg { width:13px;height:13px;stroke:#bbb; }
+.notification-item.dismissing { opacity:0;transform:translateX(45px); }
+@media(max-width:360px) { .app { padding:14px 12px 135px; } .member-card-face { padding:13px; } .member-card,.member-card-inner,.member-card-face { min-height:278px; } }
+
 /* iOS SAFARI */
 @supports (-webkit-touch-callout: none) {
   html, body {
@@ -798,40 +929,73 @@
 <div class="iphone-frame">
   <div class="app">
 
-    <!-- 👤 USER CARD -->
-    <div class="user-card glass">
-      <div class="user-info">
-        <div class="avatar">
-          <i data-lucide="user" id="avatarFallback"></i>
-          <img id="avatarImg" src="" alt="" style="display:none;">
-        </div>
-        <div style="flex:1;min-width:0;">
-          <div class="username" id="username">Loading...</div>
-          <div class="userid" id="userid">ID: -</div>
-        </div>
+    <!-- PREMIUM HOME HEADER + NOTIFICATIONS -->
+    <header class="home-topbar">
+      <div class="home-brand">
+        <span class="home-brand-mark"><i data-lucide="sparkles" class="icon"></i></span>
+        <span><strong>TASK EARN</strong><small>MEMBER HOME</small></span>
       </div>
-    </div>
+      <button class="notification-button" id="notificationButton" type="button" onclick="toggleNotifications()" aria-label="Open notifications" aria-expanded="false">
+        <i data-lucide="bell" class="icon"></i>
+        <span class="notification-dot" id="notificationDot" style="display:none;"></span>
+      </button>
+    </header>
 
-    <!-- 💰 BALANCE CARD -->
-    <div class="balance-card glass">
-      <div class="balance-header">
-        <div class="label">AVAILABLE BALANCE</div>
-        <button class="refresh-icon-btn" onclick="refreshBalance()" id="refreshBtn">
-          <i data-lucide="refresh-cw"></i>
-        </button>
+    <!-- COMBINED FLIPPABLE ID + BALANCE CARD -->
+    <section class="member-card" id="memberCardSwipeArea" aria-label="Member card. Swipe horizontally to view account details; vertical scrolling remains enabled." tabindex="0">
+      <div class="member-card-inner" id="memberCardInner">
+        <article class="member-card-face member-card-front glass">
+          <div class="member-card-topline">
+            <div class="member-card-brand"><span class="member-card-chip"><i data-lucide="shield-check"></i></span><span><b>TASK EARN</b><small>PREMIUM MEMBER</small></span></div>
+            <div class="member-card-tools">
+              <button class="refresh-icon-btn" onclick="refreshBalance()" id="refreshBtn" aria-label="Refresh balance"><i data-lucide="refresh-cw" class="icon"></i></button>
+            </div>
+          </div>
+          <div class="member-identity-row">
+            <div class="avatar">
+              <i data-lucide="user" id="avatarFallback" class="icon"></i>
+              <img id="avatarImg" src="" alt="" style="display:none;">
+            </div>
+            <div class="member-identity-copy">
+              <div class="username" id="username">Loading...</div>
+              <div class="userid" id="userid">ID: -</div>
+            </div>
+            <span class="member-contactless"><i data-lucide="wifi"></i></span>
+          </div>
+          <div class="member-balance-row">
+            <div><span class="member-balance-label">AVAILABLE BALANCE</span><div class="balance" id="balance">₹0.00</div></div>
+            <span class="member-currency">INR</span>
+          </div>
+          <div class="member-card-actions">
+            <button class="addfund-btn" id="addFundBtn" onclick="openAddFund()" style="display:none;"><i data-lucide="plus"></i><span>ADD FUNDS</span></button>
+            <button class="withdraw-btn" id="withdrawBtn" onclick="openWithdrawModal()"><i data-lucide="arrow-up-right"></i><span>WITHDRAW</span></button>
+          </div>
+          <div class="home-withdraw-min" id="homeWithdrawMin">Minimum withdrawal: ₹10</div>
+        </article>
+
+        <article class="member-card-face member-card-back glass">
+          <div class="member-card-topline">
+            <div class="member-card-brand"><span class="member-card-chip"><i data-lucide="scan-line"></i></span><span><b>MEMBER DETAILS</b><small>SWIPE BACK TO HOME</small></span></div>
+          </div>
+          <div class="member-back-content">
+            <span class="member-back-label">ACCOUNT HOLDER</span>
+            <strong id="memberBackName">Loading...</strong>
+            <span class="member-back-label">TELEGRAM USER ID</span>
+            <code id="memberBackId">-</code>
+            <div class="member-back-balance"><span>AVAILABLE BALANCE</span><b id="memberBackBalance">₹0.00</b></div>
+          </div>
+          <div class="member-card-back-footer"><i data-lucide="lock-keyhole"></i><span>YOUR ACCOUNT DETAILS ARE SECURE</span></div>
+        </article>
       </div>
-      <div class="balance" id="balance">₹0.00</div>
+    </section>
 
-      <!-- Add Fund button (hidden by default, shown via API) -->
-      <button class="addfund-btn" id="addFundBtn" onclick="openAddFund()" style="display:none;">
-        <i data-lucide="plus-circle"></i>
-        <span>ADD FUND</span>
-      </button>
-
-      <button class="withdraw-btn" onclick="openWithdrawModal()">
-        <i data-lucide="arrow-up-circle"></i>
-        <span>WITHDRAW NOW</span>
-      </button>
+    <div class="home-fund-card glass" id="homeFundCard" style="display:none;">
+      <div class="home-fund-icon"><i data-lucide="landmark"></i></div>
+      <div class="home-fund-copy">
+        <div class="home-fund-label">BOT FUND · RUNNING</div>
+        <div class="home-fund-value" id="homeBotFund">₹0.00</div>
+      </div>
+      <span class="home-fund-currency">INR</span>
     </div>
 
     <!-- 🔗 LINKED ACCOUNT -->
@@ -895,6 +1059,19 @@
     </nav>
 
   </div>
+</div>
+
+<!-- IN-APP NOTIFICATION CENTER -->
+<div class="notification-overlay" id="notificationOverlay" onclick="closeNotifications(event)" aria-hidden="true">
+  <section class="notification-sheet" role="dialog" aria-modal="true" aria-labelledby="notificationTitle">
+    <div class="notification-sheet-grabber"></div>
+    <header class="notification-sheet-header">
+      <div><span class="notification-eyebrow">YOUR UPDATES</span><h2 id="notificationTitle">Notifications</h2></div>
+      <button class="notification-close" type="button" onclick="closeNotifications()" aria-label="Close notifications"><i data-lucide="x"></i></button>
+    </header>
+    <p class="notification-subtitle">Bot announcements and balance activity, saved here for you.</p>
+    <div class="notification-list" id="notificationList" aria-live="polite"><div class="notification-empty">Loading notifications…</div></div>
+  </section>
 </div>
 
 <!-- ═══════════════════════════════════════════════════
@@ -975,11 +1152,11 @@
         <button onclick="modalSetAmount(1000, this)">₹1000</button>
       </div>
 
-      <!-- Submit -->
-      <button class="modal-submit-btn" id="modalSubmitBtn" onclick="modalSubmitWithdraw()">
-        <i data-lucide="send"></i>
-        <span>Confirm Withdrawal</span>
-      </button>
+      <!-- Swipe to confirm -->
+      <div class="withdraw-swipe" id="withdrawSwipeTrack" aria-label="Swipe to confirm withdrawal">
+        <span class="withdraw-swipe-label">SWIPE TO WITHDRAW</span>
+        <button class="withdraw-swipe-thumb" id="modalSubmitBtn" type="button" aria-label="Swipe right to confirm withdrawal" onpointerdown="startWithdrawSwipe(event)" onkeydown="handleWithdrawSwipeKey(event)"><i data-lucide="arrow-right"></i></button>
+      </div>
 
     </div>
 
@@ -988,8 +1165,8 @@
       <div class="modal-success-icon">
         <i data-lucide="check"></i>
       </div>
-      <div class="modal-success-title">REQUEST SUBMITTED!</div>
-      <div class="modal-success-sub">
+      <div class="modal-success-title" id="modalSuccessTitle">REQUEST SUBMITTED!</div>
+      <div class="modal-success-sub" id="modalSuccessSub">
         Your withdrawal has been sent to admin.<br>
         Processing within 24 hours.
       </div>
@@ -1006,7 +1183,7 @@
         </div>
         <div class="modal-success-row">
           <span>STATUS</span>
-          <span style="color:#FFA500;">PENDING</span>
+          <span id="modalSuccessStatus">PENDING</span>
         </div>
         <div class="modal-success-row">
           <span>NEW BALANCE</span>
@@ -1032,8 +1209,8 @@ const tg = window.Telegram?.WebApp;
 if (tg) {
   tg.ready();
   tg.expand();
-  tg.setHeaderColor('#000000');
-  tg.setBackgroundColor('#000000');
+  tg.setHeaderColor('#050505');
+  tg.setBackgroundColor('#050505');
   try {
     if (tg.enableVerticalSwipes) tg.enableVerticalSwipes();
   } catch (e) {}
@@ -1048,11 +1225,25 @@ let selectedMethod = null;
 let selectedMethodLabel = '';
 let userSavedDetails = {};
 let appConfig = {};
+let withdrawMethodList = [];
 let addFundEnabled = true;
+let withdrawSwipePointerId = null;
+let withdrawSwipeStartX = 0;
+let withdrawSwipeOffset = 0;
+let withdrawSwipeSubmitting = false;
+let notificationItems = [];
+let notificationPanelOpen = false;
+let notificationTouchStart = null;
 
 // ============================================================
 // 🎯 RENDER LUCIDE ICONS
 // ============================================================
+function formatINR(amount) {
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency', currency: 'INR', minimumFractionDigits: 2
+  }).format(Number(amount) || 0);
+}
+
 function renderIcons() {
   if (window.lucide && typeof window.lucide.createIcons === 'function') {
     try {
@@ -1135,6 +1326,153 @@ async function apiCall(endpoint, options = {}) {
   }
 }
 
+function flipMemberCard() {
+  const card = document.getElementById('memberCardInner');
+  if (!card) return;
+  card.classList.toggle('is-flipped');
+  haptic('light');
+}
+
+function attachMemberCardSwipe() {
+  const area = document.getElementById('memberCardSwipeArea');
+  if (!area || area.dataset.swipeReady) return;
+  area.dataset.swipeReady = 'true';
+  let startX = 0;
+  let startY = 0;
+  let started = false;
+  area.addEventListener('pointerdown', event => {
+    if (event.target.closest('button, a, input')) { started = false; return; }
+    startX = event.clientX;
+    startY = event.clientY;
+    started = true;
+  }, { passive: true });
+  area.addEventListener('pointerup', event => {
+    if (!started) return;
+    started = false;
+    const dx = event.clientX - startX;
+    const dy = event.clientY - startY;
+    if (Math.abs(dx) < 42 || Math.abs(dx) < Math.abs(dy) * 1.35) return;
+    const card = document.getElementById('memberCardInner');
+    const flipped = card.classList.contains('is-flipped');
+    if ((dx < 0 && !flipped) || (dx > 0 && flipped)) flipMemberCard();
+  }, { passive: true });
+  area.addEventListener('keydown', event => {
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      const card = document.getElementById('memberCardInner');
+      const flipped = card.classList.contains('is-flipped');
+      if ((event.key === 'ArrowLeft' && !flipped) || (event.key === 'ArrowRight' && flipped)) flipMemberCard();
+    }
+  });
+}
+
+function updateNotificationBadge(count) {
+  const unread = Math.max(0, Number(count) || 0);
+  const dot = document.getElementById('notificationDot');
+  const button = document.getElementById('notificationButton');
+  if (dot) dot.style.display = unread > 0 ? 'block' : 'none';
+  if (button) button.setAttribute('aria-label', unread > 0 ? `${unread} unread notifications` : 'Open notifications');
+}
+
+function notificationDate(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+function renderNotifications() {
+  const list = document.getElementById('notificationList');
+  if (!list) return;
+  if (!notificationItems.length) {
+    list.innerHTML = '<div class="notification-empty"><i data-lucide="bell-off"></i><p>You are all caught up.</p></div>';
+    renderIcons();
+    return;
+  }
+  list.innerHTML = notificationItems.map(item => {
+    const id = escapeHtml(item.id);
+    const isBroadcast = item.type === 'broadcast';
+    const amount = Number(item.amount) > 0 ? `<span class="notification-item-amount">+${escapeHtml(formatINR(item.amount))} credited</span>` : '';
+    return `<article class="notification-item${item.read ? '' : ' unread'}" data-notification-id="${id}">
+      <span class="notification-icon"><i data-lucide="${isBroadcast ? 'megaphone' : 'wallet-cards'}"></i></span>
+      <div class="notification-copy"><div class="notification-copy-head"><strong>${escapeHtml(item.title || (isBroadcast ? 'Bot announcement' : 'Balance update'))}</strong>${item.read ? '' : '<i class="notification-unread-mark"></i>'}</div><p>${escapeHtml(item.message || '')}</p>${amount}<time>${escapeHtml(notificationDate(item.createdAt))}</time></div>
+      <button class="notification-dismiss" type="button" aria-label="Dismiss notification" onclick="dismissNotification('${id}', event)"><i data-lucide="x"></i></button>
+    </article>`;
+  }).join('');
+  renderIcons();
+}
+
+async function loadNotifications(options = {}) {
+  if (!userId) return;
+  const list = document.getElementById('notificationList');
+  const data = await apiCall(`/miniapp/api/user/${userId}/notifications`);
+  if (!data.success || !Array.isArray(data.notifications)) {
+    if (!options.silent && list) list.innerHTML = '<div class="notification-empty">Could not load notifications. Try again.</div>';
+    return;
+  }
+  const savedScrollTop = list?.scrollTop || 0;
+  notificationItems = data.notifications;
+  updateNotificationBadge(data.unreadCount);
+  renderNotifications();
+  if (list && notificationPanelOpen) list.scrollTop = savedScrollTop;
+  if (options.markRead) {
+    const unreadIds = notificationItems.filter(item => !item.read).map(item => item.id);
+    if (unreadIds.length) {
+      const result = await apiCall(`/miniapp/api/user/${userId}/notifications/action`, {
+        method: 'POST', body: JSON.stringify({ action: 'read', ids: unreadIds })
+      });
+      if (result.success) {
+        notificationItems = notificationItems.map(item => ({ ...item, read: true }));
+        updateNotificationBadge(0);
+        renderNotifications();
+      }
+    }
+  }
+}
+
+async function toggleNotifications() {
+  const overlay = document.getElementById('notificationOverlay');
+  if (!overlay) return;
+  if (notificationPanelOpen) return closeNotifications();
+  notificationPanelOpen = true;
+  overlay.classList.add('active');
+  overlay.setAttribute('aria-hidden', 'false');
+  document.getElementById('notificationButton')?.setAttribute('aria-expanded', 'true');
+  document.body.style.overflow = 'hidden';
+  haptic('light');
+  await loadNotifications({ markRead: true });
+}
+
+function closeNotifications(event) {
+  if (event && event.target !== event.currentTarget) return;
+  const overlay = document.getElementById('notificationOverlay');
+  if (!overlay) return;
+  notificationPanelOpen = false;
+  overlay.classList.remove('active');
+  overlay.setAttribute('aria-hidden', 'true');
+  document.getElementById('notificationButton')?.setAttribute('aria-expanded', 'false');
+  forceScrollEnable();
+}
+
+async function dismissNotification(id, event) {
+  if (event) { event.preventDefault(); event.stopPropagation(); }
+  const item = notificationItems.find(entry => entry.id === id);
+  if (!item) return;
+  const row = event?.currentTarget?.closest('.notification-item');
+  row?.classList.add('dismissing');
+  const result = await apiCall(`/miniapp/api/user/${userId}/notifications/action`, {
+    method: 'POST', body: JSON.stringify({ action: 'dismiss', id })
+  });
+  if (!result.success) {
+    row?.classList.remove('dismissing');
+    showToast('Could not dismiss notification');
+    return;
+  }
+  notificationItems = notificationItems.filter(entry => entry.id !== id);
+  updateNotificationBadge(notificationItems.filter(entry => !entry.read).length);
+  setTimeout(renderNotifications, 180);
+  haptic('light');
+}
+
 // ============================================================
 // ⚙️ LOAD CONFIG
 // ============================================================
@@ -1143,8 +1481,18 @@ async function loadConfig() {
   if (res.success && res.config) {
     appConfig = res.config;
 
-    if (appConfig.minWithdraw) minWithdraw = parseFloat(appConfig.minWithdraw);
-    if (appConfig.maxWithdraw) maxWithdraw = parseFloat(appConfig.maxWithdraw);
+    if (appConfig.minWithdraw != null) minWithdraw = parseFloat(appConfig.minWithdraw) || 0;
+    if (appConfig.maxWithdraw != null) maxWithdraw = parseFloat(appConfig.maxWithdraw) || 0;
+    withdrawMethodList = Array.isArray(appConfig.withdrawMethods) ? appConfig.withdrawMethods : [];
+    const minLabel = document.getElementById('homeWithdrawMin');
+    if (minLabel) minLabel.textContent = `Minimum withdrawal: ₹${minWithdraw.toFixed(2)}`;
+    const fundCard = document.getElementById('homeFundCard');
+    if (appConfig.botFund && Number.isFinite(Number(appConfig.botFund.running))) {
+      document.getElementById('homeBotFund').textContent = formatINR(appConfig.botFund.running);
+      fundCard.style.display = 'flex';
+    } else if (fundCard) {
+      fundCard.style.display = 'none';
+    }
 
     // Nav labels
     if (appConfig.btn_home) document.getElementById('nav-home').textContent = appConfig.btn_home;
@@ -1175,6 +1523,8 @@ async function loadConfig() {
   const addFundBtn = document.getElementById('addFundBtn');
   if (addFundBtn) {
     addFundBtn.style.display = addFundEnabled ? 'flex' : 'none';
+    const memberActions = document.querySelector('.member-card-actions');
+    if (memberActions) memberActions.classList.toggle('single', !addFundEnabled);
   }
 }
 
@@ -1193,29 +1543,32 @@ async function loadUser() {
 
   const user = data.user;
   userBalance = parseFloat(user.balance) || 0;
+  const displayName = [user.firstName, user.lastName].filter(Boolean).join(' ').trim() || 'User';
+  const formattedBalance = '₹' + userBalance.toFixed(2);
 
-  document.getElementById('username').textContent = user.firstName || 'User';
+  document.getElementById('username').textContent = displayName;
   document.getElementById('userid').textContent = 'ID: ' + user.userId;
-  document.getElementById('balance').textContent = '₹' + userBalance.toFixed(2);
-  document.getElementById('modalBalance').textContent = '₹' + userBalance.toFixed(2);
+  document.getElementById('balance').textContent = formattedBalance;
+  document.getElementById('modalBalance').textContent = formattedBalance;
+  document.getElementById('memberBackName').textContent = displayName;
+  document.getElementById('memberBackId').textContent = String(user.userId);
+  document.getElementById('memberBackBalance').textContent = formattedBalance;
 
-  // Linked status
+  // Show every linked destination on Home, not just the first one.
   const linkedStatus = document.getElementById('linkedStatus');
-  if (user.walletNumber && user.walletNumber !== '') {
-    linkedStatus.textContent = 'Wallet: ' + user.walletNumber;
-  } else if (user.walletAccount && user.walletAccount !== 'Not Set') {
-    linkedStatus.textContent = 'Wallet: ' + user.walletAccount;
-  } else if (user.upiId && user.upiId !== 'Not Set') {
-    linkedStatus.textContent = 'UPI: ' + user.upiId;
-  } else if (user.bankAccNo && user.bankAccNo !== 'Not Set') {
-    linkedStatus.textContent = 'Bank: ' + user.bankAccNo;
-  } else {
-    linkedStatus.textContent = 'Not Linked';
-  }
+  const linkedMethodNames = [
+    { name: 'UPI', value: user.upiId },
+    { name: 'Bank', value: user.bankAccNo },
+    { name: 'Wallet', value: user.walletNumber || user.walletAccount },
+    { name: 'Amazon Pay', value: user.amazonEmail },
+    { name: 'Redeem', value: user.redeemCodeAddr }
+  ].filter(method => method.value && method.value !== 'Not Set').map(method => method.name);
+  linkedStatus.textContent = linkedMethodNames.length ? linkedMethodNames.join(' · ') : 'Not Linked';
 
   // Save details for withdraw
   userSavedDetails = {
     upi: (user.upiId && user.upiId !== 'Not Set') ? user.upiId : '',
+    amazon: (user.amazonEmail && user.amazonEmail !== 'Not Set') ? user.amazonEmail : '',
     bank: (user.bankAccNo && user.bankAccNo !== 'Not Set') ? user.bankAccNo : '',
     wallet: (user.walletNumber && user.walletNumber !== '') ? user.walletNumber :
             ((user.walletAccount && user.walletAccount !== 'Not Set') ? user.walletAccount : ''),
@@ -1257,18 +1610,16 @@ async function loadPaymentMethods() {
     return;
   }
 
+  if (!data.methods.length) {
+    listEl.innerHTML = '<div class="payment-methods-empty">No withdrawal methods are currently active.</div>';
+    return;
+  }
+
   let html = '';
   data.methods.forEach(m => {
     let display = (m.value && m.value !== 'Not Set') ? m.value : 'Not Set';
-    // Map emoji icon to Lucide icon name
-    const iconMap = {
-      '👛': 'wallet',
-      '⚡': 'zap',
-      '🏦': 'landmark',
-      '📧': 'mail',
-      '🎁': 'gift'
-    };
-    const iconName = iconMap[m.icon] || 'circle';
+    // Payment method icons are Lucide names supplied by the API.
+    const iconName = /^[a-z-]+$/.test(m.icon || '') ? m.icon : 'credit-card';
     html += `<div class="payment-item">
       <span><i data-lucide="${iconName}"></i> ${escapeHtml(m.name)}</span>
       <span>${escapeHtml(display)}</span>
@@ -1339,6 +1690,7 @@ async function refreshBalance() {
   await loadUser();
   await loadPaymentMethods();
   await loadRecentActivity();
+  await loadNotifications({ silent: true });
 
   showToast('Refreshed!');
 
@@ -1350,6 +1702,7 @@ async function refreshBalance() {
 // ============================================================
 function openWithdrawModal() {
   haptic('light');
+  resetWithdrawSwipe();
 
   document.getElementById('withdrawFormView').style.display = 'block';
   document.getElementById('withdrawSuccessView').classList.remove('active');
@@ -1377,23 +1730,33 @@ function closeWithdrawModal() {
 function renderModalMethods() {
   const grid = document.getElementById('modalMethodGrid');
 
-  const methods = [
-    { key: 'upi', name: 'UPI', icon: 'zap', details: userSavedDetails.upi },
-    { key: 'bank', name: 'Bank', icon: 'landmark', details: userSavedDetails.bank },
-    { key: 'wallet', name: 'Wallet', icon: 'wallet', details: userSavedDetails.wallet },
-    { key: 'redeem', name: 'Redeem', icon: 'gift', details: userSavedDetails.redeem }
-  ];
+  const methods = withdrawMethodList.map(setting => ({
+    ...setting,
+    details: userSavedDetails[setting.detailsKey] || '',
+    minAmount: Number(setting.minAmount) || 0,
+    maxAmount: Number(setting.maxAmount) || 0
+  }));
+
+  if (!methods.length) {
+    grid.innerHTML = '<div class="withdraw-methods-empty">Withdrawals are currently unavailable.</div>';
+    selectedMethod = null;
+    selectedMethodLabel = '';
+    document.getElementById('modalLinkSection').classList.remove('active');
+    document.getElementById('modalMinLabel').textContent = minWithdraw;
+    document.getElementById('modalMaxLabel').textContent = maxWithdraw;
+    return;
+  }
 
   let html = '';
   methods.forEach(m => {
     const isLinked = !!m.details;
     html += `
       <button class="modal-method-btn ${isLinked ? 'linked' : 'not-linked'}"
-              data-method="${m.key}"
-              onclick="modalSelectMethod('${m.key}')">
+              data-method="${escapeHtml(m.key)}"
+              onclick="modalSelectMethod(this.dataset.method)">
         ${isLinked ? '<span class="linked-badge">LINKED</span>' : ''}
-        <span class="mi"><i data-lucide="${m.icon}"></i></span>
-        <span class="mname">${m.name}</span>
+        <span class="mi"><i data-lucide="${escapeHtml(m.icon || 'credit-card')}"></i></span>
+        <span class="mname">${escapeHtml(m.name)}</span>
       </button>
     `;
   });
@@ -1401,39 +1764,35 @@ function renderModalMethods() {
   grid.innerHTML = html;
   renderIcons();
 
-  // Auto-select first linked (priority: UPI → Bank → Wallet → Redeem)
+  // Select the first linked method, otherwise the first currently enabled option.
   const firstLinked = methods.find(m => m.details);
-  if (firstLinked) {
-    modalSelectMethod(firstLinked.key);
-  } else {
-    modalSelectMethod('upi');
-  }
+  modalSelectMethod((firstLinked || methods[0]).key);
 }
 
 // ============================================================
 // 💳 SELECT METHOD
 // ============================================================
 function modalSelectMethod(methodKey) {
+  const selectedSettings = withdrawMethodList.find(method => method.key === methodKey);
+  if (!selectedSettings) return;
   selectedMethod = methodKey;
-
-  const methodData = {
-    upi: { label: 'UPI', inputLabel: 'Enter your UPI ID', placeholder: 'yourname@upi' },
-    bank: { label: 'Bank', inputLabel: 'Enter Bank Account Number', placeholder: 'Enter account number' },
-    wallet: { label: 'Wallet', inputLabel: 'Enter Wallet ID', placeholder: 'Enter wallet ID' },
-    redeem: { label: 'Redeem', inputLabel: 'Enter Redeem Code', placeholder: 'Enter redeem code' }
+  const fieldConfig = {
+    upi: { inputLabel: 'Enter your UPI ID', placeholder: 'yourname@upi' },
+    bank: { inputLabel: 'Enter Bank Account Number', placeholder: 'Enter account number' },
+    wallet: { inputLabel: 'Enter Wallet ID', placeholder: 'Enter wallet ID' },
+    amazon: { inputLabel: 'Enter your Amazon Pay email', placeholder: 'name@example.com' },
+    redeem: { inputLabel: 'Enter Redeem Code', placeholder: 'Enter redeem code' }
   };
-
-  const m = methodData[methodKey];
-  if (!m) return;
-
+  const m = { label: selectedSettings.name, ...(fieldConfig[selectedSettings.detailsKey] || fieldConfig.upi) };
   selectedMethodLabel = m.label;
+  document.getElementById('modalMinLabel').textContent = selectedSettings.useGlobalLimits === false ? (Number(selectedSettings.minAmount) || 0) : (Number(selectedSettings.minAmount) > 0 ? selectedSettings.minAmount : minWithdraw);
+  document.getElementById('modalMaxLabel').textContent = selectedSettings.useGlobalLimits === false ? (Number(selectedSettings.maxAmount) || 0) : (Number(selectedSettings.maxAmount) > 0 ? selectedSettings.maxAmount : maxWithdraw);
 
   document.querySelectorAll('.modal-method-btn').forEach(b => {
     b.classList.toggle('selected', b.dataset.method === methodKey);
   });
 
-  const isLinked = !!userSavedDetails[methodKey];
-
+  const isLinked = !!userSavedDetails[selectedSettings.detailsKey];
   if (isLinked) {
     document.getElementById('modalLinkSection').classList.remove('active');
   } else {
@@ -1442,7 +1801,6 @@ function modalSelectMethod(methodKey) {
     document.getElementById('modalLinkInput').placeholder = m.placeholder;
     document.getElementById('modalLinkInput').value = '';
   }
-
   haptic('light');
 }
 
@@ -1466,12 +1824,14 @@ async function modalLinkMethodNow(event) {
 
   const fieldMap = {
     upi: 'upiId',
+    amazon: 'amazonEmail',
     bank: 'bankAccNo',
     wallet: 'walletAccount',
     redeem: 'redeemCodeAddr'
   };
 
-  const field = fieldMap[selectedMethod];
+  const selectedSettings = withdrawMethodList.find(method => method.key === selectedMethod);
+  const field = selectedSettings ? fieldMap[selectedSettings.detailsKey] : '';
   if (!field) return;
 
   const btn = event?.target?.closest('.modal-link-save') || event?.target;
@@ -1492,7 +1852,7 @@ async function modalLinkMethodNow(event) {
       showToast('Linked successfully!');
       haptic('success');
 
-      userSavedDetails[selectedMethod] = value;
+      userSavedDetails[selectedSettings.detailsKey] = value;
       document.getElementById('modalLinkSection').classList.remove('active');
       renderModalMethods();
       modalSelectMethod(selectedMethod);
@@ -1528,10 +1888,73 @@ function modalSetMax() {
     showToast('No balance available');
     return;
   }
-  const max = Math.min(userBalance, maxWithdraw);
+  const selectedSettings = withdrawMethodList.find(method => method.key === selectedMethod);
+  const methodMax = selectedSettings && selectedSettings.useGlobalLimits === false ? (Number(selectedSettings.maxAmount) > 0 ? Number(selectedSettings.maxAmount) : userBalance) : (selectedSettings && Number(selectedSettings.maxAmount) > 0 ? Number(selectedSettings.maxAmount) : maxWithdraw);
+  const max = Math.min(userBalance, methodMax);
   document.getElementById('modalAmountInput').value = max.toFixed(2);
   document.querySelectorAll('.modal-quick-amounts button').forEach(b => b.classList.remove('selected'));
   haptic('light');
+}
+
+// ============================================================
+// ↔️ SWIPE TO CONFIRM WITHDRAWAL
+// ============================================================
+function startWithdrawSwipe(event) {
+  const track = document.getElementById('withdrawSwipeTrack');
+  const thumb = document.getElementById('modalSubmitBtn');
+  if (!track || !thumb || thumb.disabled || withdrawSwipeSubmitting) return;
+  event.preventDefault();
+  withdrawSwipePointerId = event.pointerId;
+  withdrawSwipeStartX = event.clientX - withdrawSwipeOffset;
+  thumb.setPointerCapture?.(event.pointerId);
+  thumb.addEventListener('pointermove', moveWithdrawSwipe);
+  thumb.addEventListener('pointerup', endWithdrawSwipe, { once: true });
+  thumb.addEventListener('pointercancel', endWithdrawSwipe, { once: true });
+}
+
+function moveWithdrawSwipe(event) {
+  if (event.pointerId !== withdrawSwipePointerId || withdrawSwipeSubmitting) return;
+  const track = document.getElementById('withdrawSwipeTrack');
+  const thumb = document.getElementById('modalSubmitBtn');
+  const maxOffset = Math.max(0, track.clientWidth - thumb.offsetWidth - 10);
+  withdrawSwipeOffset = Math.max(0, Math.min(maxOffset, event.clientX - withdrawSwipeStartX));
+  thumb.style.transform = `translateX(${withdrawSwipeOffset}px)`;
+  track.style.setProperty('--swipe-progress', `${Math.min(100, (withdrawSwipeOffset / Math.max(maxOffset, 1)) * 100)}%`);
+  if (maxOffset > 0 && withdrawSwipeOffset >= maxOffset * 0.82) {
+    withdrawSwipeSubmitting = true;
+    track.classList.add('is-complete');
+    thumb.removeEventListener('pointermove', moveWithdrawSwipe);
+    haptic('light');
+    modalSubmitWithdraw();
+  }
+}
+
+function endWithdrawSwipe(event) {
+  if (event.pointerId !== withdrawSwipePointerId) return;
+  const thumb = document.getElementById('modalSubmitBtn');
+  thumb?.removeEventListener('pointermove', moveWithdrawSwipe);
+  withdrawSwipePointerId = null;
+  if (!withdrawSwipeSubmitting) resetWithdrawSwipe();
+}
+
+function resetWithdrawSwipe() {
+  const track = document.getElementById('withdrawSwipeTrack');
+  const thumb = document.getElementById('modalSubmitBtn');
+  withdrawSwipeOffset = 0;
+  withdrawSwipePointerId = null;
+  withdrawSwipeSubmitting = false;
+  if (track) {
+    track.style.setProperty('--swipe-progress', '0%');
+    track.classList.remove('is-complete');
+  }
+  if (thumb) thumb.style.transform = '';
+}
+
+function handleWithdrawSwipeKey(event) {
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    modalSubmitWithdraw();
+  }
 }
 
 // ============================================================
@@ -1546,37 +1969,53 @@ async function modalSubmitWithdraw() {
   if (isNaN(amount) || amount <= 0) {
     showToast('Enter a valid amount');
     haptic('error');
+    resetWithdrawSwipe();
     return;
   }
 
-  if (amount < minWithdraw) {
-    showToast(`Minimum withdrawal is ₹${minWithdraw}`);
+  const methodSettings = withdrawMethodList.find(method => method.key === selectedMethod);
+  if (!methodSettings) {
+    showToast('No active withdrawal methods are available');
     haptic('error');
+    resetWithdrawSwipe();
+    return;
+  }
+  const methodMin = methodSettings.useGlobalLimits === false ? (Number(methodSettings.minAmount) || 0) : (Number(methodSettings.minAmount) > 0 ? Number(methodSettings.minAmount) : minWithdraw);
+  const methodMax = methodSettings.useGlobalLimits === false ? (Number(methodSettings.maxAmount) || 0) : (Number(methodSettings.maxAmount) > 0 ? Number(methodSettings.maxAmount) : maxWithdraw);
+
+  if (amount < methodMin) {
+    showToast(`Minimum withdrawal is ₹${methodMin}`);
+    haptic('error');
+    resetWithdrawSwipe();
     return;
   }
 
-  if (amount > maxWithdraw) {
-    showToast(`Maximum withdrawal is ₹${maxWithdraw}`);
+  if (methodMax > 0 && amount > methodMax) {
+    showToast(`Maximum withdrawal is ₹${methodMax}`);
     haptic('error');
+    resetWithdrawSwipe();
     return;
   }
 
   if (amount > userBalance) {
     showToast(`Insufficient balance. Available: ₹${userBalance.toFixed(2)}`);
     haptic('error');
+    resetWithdrawSwipe();
     return;
   }
 
   if (!selectedMethod) {
     showToast('Select payment method');
     haptic('error');
+    resetWithdrawSwipe();
     return;
   }
 
-  const details = userSavedDetails[selectedMethod];
+  const details = userSavedDetails[methodSettings.detailsKey];
   if (!details) {
     showToast('Please link this method first');
     haptic('error');
+    resetWithdrawSwipe();
     return;
   }
 
@@ -1590,7 +2029,7 @@ async function modalSubmitWithdraw() {
       body: JSON.stringify({
         userId,
         amount,
-        method: selectedMethodLabel
+        method: selectedMethod
       })
     });
 
@@ -1598,13 +2037,14 @@ async function modalSubmitWithdraw() {
       haptic('success');
       const newBalance = userBalance - amount;
       userBalance = newBalance;
-      showModalSuccess(amount, newBalance);
+      showModalSuccess(amount, newBalance, res.status);
     } else {
       haptic('error');
       showToast(`${res.error || 'Request failed'}`);
       btn.disabled = false;
       btn.innerHTML = originalHtml;
       renderIcons();
+      resetWithdrawSwipe();
     }
   } catch (e) {
     showToast('Network error');
@@ -1612,16 +2052,21 @@ async function modalSubmitWithdraw() {
     btn.disabled = false;
     btn.innerHTML = originalHtml;
     renderIcons();
+    resetWithdrawSwipe();
   }
 }
 
 // ============================================================
 // 🎉 SUCCESS
 // ============================================================
-function showModalSuccess(amount, newBalance) {
+function showModalSuccess(amount, newBalance, status = 'Pending') {
   document.getElementById('withdrawFormView').style.display = 'none';
   document.getElementById('withdrawSuccessView').classList.add('active');
 
+  const completed = String(status).toLowerCase() === 'approved';
+  document.getElementById('modalSuccessTitle').textContent = completed ? 'WITHDRAWAL COMPLETED' : 'REQUEST SUBMITTED!';
+  document.getElementById('modalSuccessSub').innerHTML = completed ? 'Your Auto UPI payout is complete.' : 'Your withdrawal has been sent to admin.<br>Processing within 24 hours.';
+  document.getElementById('modalSuccessStatus').textContent = completed ? 'COMPLETED' : 'PENDING';
   document.getElementById('modalSuccessAmount').textContent = '₹' + amount.toFixed(2);
   document.getElementById('modalSuccessMethod').textContent = selectedMethodLabel;
   document.getElementById('modalSuccessNewBalance').textContent = '₹' + newBalance.toFixed(2);
@@ -1656,6 +2101,7 @@ function viewAllHistory() {
 // ============================================================
 document.addEventListener('DOMContentLoaded', async () => {
   forceScrollEnable();
+  attachMemberCardSwipe();
   renderIcons();
 
   if (!userId) {
@@ -1672,6 +2118,26 @@ document.addEventListener('DOMContentLoaded', async () => {
   await loadUser();
   await loadPaymentMethods();
   await loadRecentActivity();
+  await loadNotifications();
+
+  const notificationList = document.getElementById('notificationList');
+  notificationList?.addEventListener('touchstart', event => {
+    const touch = event.touches && event.touches[0];
+    if (touch) notificationTouchStart = { x: touch.clientX, y: touch.clientY };
+  }, { passive: true });
+  notificationList?.addEventListener('touchend', event => {
+    const touch = event.changedTouches && event.changedTouches[0];
+    if (!touch || !notificationTouchStart) return;
+    const dx = touch.clientX - notificationTouchStart.x;
+    const dy = touch.clientY - notificationTouchStart.y;
+    notificationTouchStart = null;
+    if (dx < -65 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+      const row = event.target.closest('.notification-item');
+      row?.querySelector('.notification-dismiss')?.click();
+    }
+  }, { passive: true });
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') closeNotifications(); });
+  window.setInterval(() => loadNotifications({ silent: true }), 45000);
 
   // Re-render icons after all content loaded
   renderIcons();
@@ -1686,6 +2152,10 @@ document.addEventListener('gesturestart', e => e.preventDefault());
 
 // Expose globals
 window.refreshBalance = refreshBalance;
+window.flipMemberCard = flipMemberCard;
+window.toggleNotifications = toggleNotifications;
+window.closeNotifications = closeNotifications;
+window.dismissNotification = dismissNotification;
 window.openWithdrawModal = openWithdrawModal;
 window.closeWithdrawModal = closeWithdrawModal;
 window.modalSelectMethod = modalSelectMethod;
