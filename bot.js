@@ -5,6 +5,8 @@ const express = require("express");
 const path = require("path");
 const axios = require("axios");
 const crypto = require("crypto");
+const dns = require("dns").promises;
+const net = require("net");
 const { TelegramClient } = require("teleproto");
 const { StringSession } = require("teleproto/sessions");
 
@@ -469,6 +471,8 @@ const taskSchema = new mongoose.Schema({
   verifyMode: { type: String, enum: ["screenshot", "auto_refer"], default: "screenshot" },
   targetBot: { type: String, default: "" },
   keywords: { type: [String], default: [] },
+  verifyApiUrl: { type: String, default: "" },
+  verifyApiTokenEncrypted: { type: String, default: "" },
   telegramAccountId: { type: String, default: "" },
   telegramAccount: { type: String, default: "" },
   button: { type: mongoose.Schema.Types.Mixed, default: null },
@@ -2269,71 +2273,145 @@ function parseTaskKeywords(value) {
   return Array.from(new Set(text.split(",").map(function(word) { return word.trim().slice(0, 80); }).filter(Boolean))).slice(0, 20);
 }
 
+function normalizeAutoVerifyApiUrl(value) {
+  try {
+    var parsed = new URL(String(value || "").trim());
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.hash || parsed.href.length > 1500) return "";
+    var host = parsed.hostname.toLowerCase();
+    if (!host || net.isIP(host) || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) return "";
+    return parsed.toString();
+  } catch (e) { return ""; }
+}
+
+function isPublicVerifyIp(address) {
+  if (net.isIP(address) === 4) {
+    var octets = address.split(".").map(Number), a = octets[0], b = octets[1];
+    if (a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) ||
+        (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && (b === 0 || b === 168)) || (a === 198 && (b === 18 || b === 19))) return false;
+    return true;
+  }
+  if (net.isIP(address) === 6) {
+    var ip = address.toLowerCase();
+    if (ip === "::" || ip === "::1" || ip.startsWith("fc") || ip.startsWith("fd") || /^fe[89ab]/.test(ip) || ip.startsWith("2001:db8:")) return false;
+    var mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+    return mapped ? isPublicVerifyIp(mapped[1]) : true;
+  }
+  return false;
+}
+
+async function assertPublicAutoVerifyApiUrl(value) {
+  var apiUrl = normalizeAutoVerifyApiUrl(value);
+  if (!apiUrl) throw new Error("The verification URL must be a public HTTPS URL without embedded credentials.");
+  var hostname = new URL(apiUrl).hostname;
+  var addresses = await dns.lookup(hostname, { all: true, verbatim: true });
+  if (!addresses.length || addresses.some(function(row) { return !isPublicVerifyIp(row.address); })) {
+    throw new Error("The verification URL must resolve only to public IP addresses.");
+  }
+  return apiUrl;
+}
+
 function linkedTaskAccountLabel(account) {
   return (account.username ? "@" + account.username : (account.firstName || "Telegram account")) + (account.phone ? " · " + maskTgPhone(account.phone) : "");
 }
 
-async function renderTaskModeSelection(ctx) {
-  var text = "📋 <b>Manage Tasks</b>\n\nChoose how users will verify task completion. Screenshot Proof keeps the current task workflow unchanged. Auto Refer Verify creates a task with Telegram bot, keyword, and linked-account settings.";
+var MANAGE_TASKS_TEXT = "💡 <b>HERE YOU CAN MANAGE YOUR TASKS</b>\n\n<b>SELECT A TASK TO VIEW, EDIT, OR DELETE IT.</b>";
+
+async function renderTaskModePicker(ctx) {
   var kb = new InlineKeyboard()
-    .row({ text: "📸 Screenshot Proof", callback_data: "tasks_mode_screenshot", style: "primary" })
-    .row({ text: "🤖 Auto Refer Verify", callback_data: "tasks_mode_auto_refer", style: "success" })
-    .row({ text: "⬅️ Back", callback_data: "admin", style: "primary" });
-  if (ctx.callbackQuery) await ctx.editMessageText(text, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
-  else await ctx.reply(text, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
+    .row({ text: "📸 Screenshot Proof", callback_data: "task_add_screenshot", style: "primary" }, { text: "🤖 Auto Refer Verify", callback_data: "task_add_auto_refer", style: "success" })
+    .row({ text: "🔙 Back", callback_data: "manage_tasks_menu", style: "primary" });
+  await ctx.editMessageText("<b>ADD NEW TASK</b>\n\nChoose the verification mode for this task:", { parse_mode: "HTML", reply_markup: kb }).catch(() => { });
 }
 
-async function renderTaskManager(ctx, mode) {
-  mode = mode === "auto_refer" ? "auto_refer" : "screenshot";
-  var query = mode === "auto_refer"
-    ? { isComplete: true, verifyMode: "auto_refer" }
-    : { isComplete: true, $or: [{ verifyMode: "screenshot" }, { verifyMode: { $exists: false } }] };
-  var tasks = await Task.find(query).sort({ createdAt: -1 }).lean();
-  var modeLabel = mode === "auto_refer" ? "Auto Refer Verify" : "Screenshot Proof";
-  var text = "💡 <b>" + modeLabel + " Tasks</b>\n\nSelect a task to view, edit, or delete it.";
+async function renderTaskManager(ctx) {
+  var tasks = await Task.find({ isComplete: true }).sort({ createdAt: -1 }).lean();
+  var accountCount = 0;
+  var owner = await isOwner(ctx.from.id);
+  if (owner) accountCount = await LinkedTelegramAccount.countDocuments({ adminId: MAIN_OWNER_ID });
   var kb = new InlineKeyboard();
-  if (tasks.length === 0) kb.row({ text: "No Tasks", callback_data: "noop", style: "danger" });
-  else {
-    for (var i = 0; i < tasks.length; i++) {
-      var t = tasks[i];
-      var shortName = (t.title || "Untitled").length > 12 ? t.title.substring(0, 12) + ".." : (t.title || "Untitled");
-      var statusIcon = t.isActive !== false ? "🟢" : "🔴";
-      kb.row(
-        { text: "📄 " + shortName, callback_data: "view_task_" + t.taskId, style: "primary" },
-        { text: "✏️", callback_data: "edit_task_" + t.taskId, style: "primary" },
-        { text: "🗑️", callback_data: "del_task_" + t.taskId, style: "danger" },
-        { text: statusIcon, callback_data: "toggle_task_" + t.taskId, style: t.isActive !== false ? "success" : "danger" }
-      );
-    }
-  }
-  if (mode === "auto_refer") {
-    kb.row({ text: "➕ Add Auto Refer Task", callback_data: "adm_create_auto_refer_task", style: "success" });
-    if (await isOwner(ctx.from.id)) kb.row({ text: "📱 Manage Telegram Accounts", callback_data: "manage_tg_accounts_list", style: "primary" });
-  } else {
-    kb.row({ text: "➕ Add New Task", callback_data: "adm_create_task", style: "success" }, { text: "Search Task", callback_data: "adm_search_task", style: "primary" });
-    kb.row({ text: "➕ Add Channel For Task Alert", callback_data: "adm_task_alert_channel", style: "primary" });
-  }
-  kb.row({ text: "🔙 Change Task Mode", callback_data: "adm_tasks_manager", style: "primary" });
-  if (ctx.callbackQuery) await ctx.editMessageText(text, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
-  else await ctx.reply(text, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
+  if (!tasks.length) kb.row({ text: "No Tasks", callback_data: "noop", style: "primary" });
+  else tasks.forEach(function(task) {
+    var id = task.taskId;
+    var title = (task.title || "taskname").slice(0, 40);
+    var isAutoRefer = task.verifyMode === "auto_refer" || task.isAutoRefer === true;
+    var active = task.isActive !== false;
+    kb.row(
+      { text: (isAutoRefer ? "🤖 " : "📄 ") + title, callback_data: "task_view_" + id, style: "primary" },
+      { text: "✏️", callback_data: "task_edit_" + id, style: "primary" },
+      { text: "🗑️", callback_data: "task_delete_" + id, style: "danger" },
+      { text: active ? "🟢" : "🔴", callback_data: "task_toggle_" + id, style: active ? "success" : "danger" }
+    );
+  });
+  kb.row({ text: "➕ ADD NEW TASK", callback_data: "task_add_new", style: "success" }, { text: "🔍 SEARCH TASK", callback_data: "task_search", style: "primary" });
+  if (owner) kb.row({ text: "👤 TELEGRAM ACCOUNTS (" + accountCount + ")", callback_data: "tg_accounts_manage", style: "primary" });
+  kb.row({ text: "➕ ADD CHANNEL FOR TASK ALERT", callback_data: "task_alert_channel_add", style: "primary" });
+  kb.row({ text: "🔙 Back", callback_data: "admin", style: "primary" });
+  if (ctx.callbackQuery) await ctx.editMessageText(MANAGE_TASKS_TEXT, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
+  else await ctx.reply(MANAGE_TASKS_TEXT, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
 }
 
-bot.callbackQuery("adm_tasks_manager", async (ctx) => {
-  ctx.answerCallbackQuery().catch(() => { });
-  if (!(await isAdmin(ctx.from.id))) return;
-  await renderTaskModeSelection(ctx);
-});
-
-bot.callbackQuery("tasks_mode_screenshot", async (ctx) => {
+bot.callbackQuery(/^(?:adm_tasks_manager|manage_tasks_menu)$/, async (ctx) => {
   await ctx.answerCallbackQuery().catch(() => { });
   if (!(await isAdmin(ctx.from.id))) return;
-  await renderTaskManager(ctx, "screenshot");
+  await renderTaskManager(ctx);
 });
 
-bot.callbackQuery("tasks_mode_auto_refer", async (ctx) => {
+// Backward compatibility for buttons rendered before this unified menu was opened.
+bot.callbackQuery(/^tasks_mode_(?:screenshot|auto_refer)$/, async (ctx) => {
   await ctx.answerCallbackQuery().catch(() => { });
   if (!(await isAdmin(ctx.from.id))) return;
-  await renderTaskManager(ctx, "auto_refer");
+  await renderTaskManager(ctx);
+});
+
+bot.callbackQuery("task_add_new", async (ctx) => {
+  await ctx.answerCallbackQuery().catch(() => { });
+  if (!(await isAdmin(ctx.from.id))) return;
+  await renderTaskModePicker(ctx);
+});
+
+bot.callbackQuery("task_add_screenshot", async (ctx) => {
+  await ctx.answerCallbackQuery().catch(() => { });
+  if (!(await isAdmin(ctx.from.id))) return;
+  await beginTaskCreation(ctx, "screenshot");
+});
+
+bot.callbackQuery("task_add_auto_refer", async (ctx) => {
+  await ctx.answerCallbackQuery().catch(() => { });
+  if (!(await isAdmin(ctx.from.id))) return;
+  await beginTaskCreation(ctx, "auto_refer");
+});
+
+bot.callbackQuery("task_search", async (ctx) => {
+  await ctx.answerCallbackQuery().catch(() => { });
+  if (!(await isAdmin(ctx.from.id))) return;
+  userState[ctx.from.id] = "TASK_SEARCH";
+  await ctx.editMessageText("<b>Search Task</b>\n\nSend Task ID or Task Name:", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "manage_tasks_menu", style: "danger" }]] } }).catch(() => { });
+});
+
+async function showTaskTelegramAccountsLink(ctx, backCallback) {
+  if (!(await isOwner(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Owner only", show_alert: true }).catch(() => { });
+  if (!ctx.chat || ctx.chat.type !== "private") return ctx.answerCallbackQuery({ text: "Open this option from the bot's private chat", show_alert: true }).catch(() => { });
+  await ctx.answerCallbackQuery().catch(() => { });
+  var miniAppUrl = await getMiniAppUrl();
+  if (!miniAppUrl || miniAppUrl.indexOf("https://") !== 0) {
+    return ctx.editMessageText("Telegram Account Manager needs a configured HTTPS Mini App URL.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: backCallback, style: "primary" }]] } }).catch(() => { });
+  }
+  var url = miniAppUrl.replace(/\/+$/, "") + "/admin?tab=tgaccounts";
+  await ctx.editMessageText("<b>Owner Account Manager</b>\n\nManage phone-linked Telegram accounts and visibility from the secure Mini App.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Open Account Manager", web_app: { url: url } }], [{ text: "Back", callback_data: backCallback, style: "primary" }]] } }).catch(() => { });
+}
+
+bot.callbackQuery("tg_accounts_manage", async (ctx) => {
+  if (!(await isOwner(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Owner only", show_alert: true }).catch(() => { });
+  await showTaskTelegramAccountsLink(ctx, "manage_tasks_menu");
+});
+
+bot.callbackQuery("task_alert_channel_add", async (ctx) => {
+  await ctx.answerCallbackQuery().catch(() => { });
+  if (!(await isAdmin(ctx.from.id))) return;
+  userState[ctx.from.id] = "WAITING_TASK_ALERT_CHANNEL";
+  var current = await getConfig("default_task_alert_channel", "Not Set");
+  await ctx.editMessageText("➕ <b>Add Channel For Task Alert</b>\n\n📌 Current: <code>" + escapeHtml(current) + "</code>\n\n📝 Send Channel Username:\n\nExample:\n<code>@yourchannel</code>\n<code>-1001234567890</code>", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "manage_tasks_menu", style: "danger" }]] } }).catch(() => { });
 });
 
 bot.callbackQuery("adm_task_alert_channel", async (ctx) => {
@@ -2348,64 +2426,79 @@ async function renderTaskDetails(ctx, taskId) {
   var task = await Task.findOne({ taskId: taskId }).lean();
   if (!task) return ctx.answerCallbackQuery({ text: "Task not found", show_alert: true }).catch(() => { });
   var autoRefer = task.verifyMode === "auto_refer";
-  var bodyText = "Task ID: <code>" + escapeHtml(task.taskId) + "</code>\nTitle: " + escapeHtml(task.title || "Untitled") + "\nReward: " + RUPEE + Number(task.reward || 0).toFixed(2) + "\nLink: " + escapeHtml(task.link || "Not Set") + "\nMode: " + (autoRefer ? "🤖 Auto Refer Verify" : "📸 Screenshot Proof") + "\nTask Type: " + escapeHtml(task.taskType || "photo") + "\nAlert Channel: " + escapeHtml(task.alertChannel || "Not Set") + "\nStatus: " + (task.isActive !== false ? "🟢 Active" : "🔴 Inactive") + "\nCompleted: " + ((task.completedUsers || []).length) + " users";
+  var bodyText = "Task ID: <code>" + escapeHtml(task.taskId) + "</code>\nTitle: " + escapeHtml(task.title || "Untitled") + "\nReward: " + RUPEE + Number(task.reward || 0).toFixed(2) + "\nLink: " + escapeHtml(task.link || "Not Set") + "\nMode: " + (autoRefer ? "🤖 Auto Refer Verify" : "📸 Screenshot Proof") + "\nStatus: " + (task.isActive !== false ? "🟢 Active" : "🔴 Inactive") + "\nCompleted: " + ((task.completedUsers || []).length) + " users";
   if (task.description) bodyText += "\nDescription: " + escapeHtml(task.description);
-  if (task.expiresAt) bodyText += "\nExpires: " + formatDateTime(task.expiresAt);
-  var kb = new InlineKeyboard()
-    .row({ text: "Edit Title", callback_data: "task_edit_title_" + task.taskId, style: "primary" })
-    .row({ text: "Edit Reward", callback_data: "task_edit_reward_" + task.taskId, style: "primary" })
-    .row({ text: "Edit Link", callback_data: "task_edit_link_" + task.taskId, style: "primary" })
-    .row({ text: "Edit Description", callback_data: "task_edit_desc_" + task.taskId, style: "primary" });
-  if (!autoRefer) {
-    kb.row({ text: "Edit Alert Channel", callback_data: "task_edit_channel_" + task.taskId, style: "primary" })
-      .row({ text: "Type: " + (task.taskType || "photo").toUpperCase(), callback_data: "task_edit_type_" + task.taskId, style: "primary" });
-  } else {
+  if (autoRefer) {
     var stats = await Promise.all([
       TaskSubmission.countDocuments({ taskId: task.taskId }),
       TaskSubmission.countDocuments({ taskId: task.taskId, status: "Approved" }),
       TaskSubmission.countDocuments({ taskId: task.taskId, status: "Rejected" }),
       TaskSubmission.countDocuments({ taskId: task.taskId, status: "Pending" })
     ]);
-    var totalPaid = stats[1] * (Number(task.reward) || 0);
-    bodyText += "\n\n📊 <b>SUBMISSION STATS</b>\nTotal: " + stats[0] + " · Approved: " + stats[1] + " · Rejected: " + stats[2] + " · Pending: " + stats[3] + "\nTotal paid: " + RUPEE + totalPaid.toFixed(2);
-    kb.row({ text: "⚙️ Auto Refer Settings", callback_data: "auto_refer_settings_" + task.taskId, style: "success" });
+    bodyText += "\nTarget Bot: @" + escapeHtml(task.targetBot || "Not Set") + "\nKeywords: " + escapeHtml(formatTaskKeywords(task.keywords));
+    bodyText += "\n\n📊 <b>SUBMISSION STATS</b>\nTotal: " + stats[0] + " · Approved: " + stats[1] + " · Rejected: " + stats[2] + " · Pending: " + stats[3] + "\nTotal paid: " + RUPEE + (stats[1] * (Number(task.reward) || 0)).toFixed(2);
+  } else {
+    bodyText += "\nTask Type: " + escapeHtml(task.taskType || "photo") + "\nAlert Channel: " + escapeHtml(task.alertChannel || "Not Set");
+    if (task.expiresAt) bodyText += "\nExpires: " + formatDateTime(task.expiresAt);
   }
-  kb.row({ text: "Delete Task", callback_data: "del_task_" + task.taskId, style: "danger" })
-    .row({ text: "Back", callback_data: autoRefer ? "tasks_mode_auto_refer" : "tasks_mode_screenshot", style: "primary" });
+  var kb = new InlineKeyboard()
+    .row({ text: "✏️ Edit Task", callback_data: "task_edit_" + task.taskId, style: "primary" })
+    .row({ text: "🗑️ Delete Task", callback_data: "task_delete_" + task.taskId, style: "danger" })
+    .row({ text: "🔙 Back to Manage Tasks", callback_data: "manage_tasks_menu", style: "primary" });
   var message = "<b>Task Details & Statistics</b>\n\n<blockquote>" + bodyText + "</blockquote>";
   if (ctx.callbackQuery) await ctx.editMessageText(message, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
   else await ctx.reply(message, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
 }
 
-bot.callbackQuery(/^view_task_/, async (ctx) => {
-  await ctx.answerCallbackQuery().catch(() => { });
-  if (!(await isAdmin(ctx.from.id))) return;
-  await renderTaskDetails(ctx, ctx.callbackQuery.data.replace("view_task_", ""));
-});
-
-bot.callbackQuery(/^edit_task_/, async (ctx) => {
-  await ctx.answerCallbackQuery().catch(() => { });
-  if (!(await isAdmin(ctx.from.id))) return;
-  await renderTaskDetails(ctx, ctx.callbackQuery.data.replace("edit_task_", ""));
-});
-
-async function renderAutoReferSettings(ctx, taskId) {
+async function renderTaskEditPage(ctx, taskId) {
   var task = await Task.findOne({ taskId: taskId }).lean();
-  if (!task || task.verifyMode !== "auto_refer") return ctx.answerCallbackQuery({ text: "Auto Refer task not found", show_alert: true }).catch(() => { });
-  var targetBot = task.targetBot ? "@" + escapeHtml(String(task.targetBot).replace(/^@+/, "")) : "Not Set";
-  var accountDisplay = await isOwner(ctx.from.id) ? (task.telegramAccount || "No active account added") : (task.telegramAccount ? "Configured by the owner" : "No active account added");
-  var body = "🆔 TASK: <code>" + escapeHtml(task.taskId) + "</code> — " + escapeHtml(task.title || "Untitled") + "\n⚡ VERIFY MODE: 🤖 Auto Refer Verify\n🤖 TARGET BOT: " + targetBot + "\n👤 TELEGRAM ACCOUNT: " + escapeHtml(accountDisplay) + "\n🔤 KEYWORD FILTER: " + escapeHtml(formatTaskKeywords(task.keywords));
+  if (!task) return ctx.answerCallbackQuery({ text: "Task not found", show_alert: true }).catch(() => { });
+  var autoRefer = task.verifyMode === "auto_refer";
+  var body = "🆔 <code>" + escapeHtml(task.taskId) + "</code>\n📄 " + escapeHtml(task.title || "Untitled") + "\n💰 Reward: " + RUPEE + Number(task.reward || 0).toFixed(2) + "\n🔗 Link: " + escapeHtml(task.link || "Not Set") + "\n📝 Description: " + escapeHtml(task.description || "Not Set");
   var kb = new InlineKeyboard()
-    .row({ text: "📸 Switch to Screenshot Proof", callback_data: "switch_screenshot_" + taskId, style: "primary" })
-    .row({ text: "🤖 Set Target Bot", callback_data: "ar_edit_target_" + taskId, style: "primary" })
-    .row({ text: "🔤 Set Keywords", callback_data: "ar_edit_keywords_" + taskId, style: "primary" });
-  if (await isOwner(ctx.from.id)) {
-    kb.row({ text: "👤 Select Telegram Account", callback_data: "ar_select_account_" + taskId, style: "primary" })
-      .row({ text: "👤 Manage Accounts", callback_data: "manage_tg_accounts_" + taskId, style: "primary" });
+    .row(
+      { text: autoRefer ? "📸 Screenshot Proof" : "📸 Screenshot Proof ✓", callback_data: "task_set_mode_screenshot_" + task.taskId, style: autoRefer ? "primary" : "success" },
+      { text: autoRefer ? "🤖 Auto Refer Verify ✓" : "🤖 Auto Refer Verify", callback_data: "task_set_mode_auto_refer_" + task.taskId, style: autoRefer ? "success" : "primary" }
+    )
+    .row({ text: "✏️ Edit Title", callback_data: "task_edit_title_" + task.taskId, style: "primary" }, { text: "💰 Edit Reward", callback_data: "task_edit_reward_" + task.taskId, style: "primary" })
+    .row({ text: "🔗 Edit Link", callback_data: "task_edit_link_" + task.taskId, style: "primary" }, { text: "📝 Edit Description", callback_data: "task_edit_desc_" + task.taskId, style: "primary" });
+  if (autoRefer) {
+    body += "\n\n🤖 Target Bot: @" + escapeHtml(task.targetBot || "Not Set") + "\n🔤 Keywords: " + escapeHtml(formatTaskKeywords(task.keywords)) + "\n🔌 Verify API: " + escapeHtml(task.verifyApiUrl || "Not configured") + "\n🔐 API token: " + (task.verifyApiTokenEncrypted ? "Configured" : "Not configured");
+    kb.row({ text: "Set Target Bot", callback_data: "ar_edit_target_" + task.taskId, style: "primary" }, { text: "Set Keywords", callback_data: "ar_edit_keywords_" + task.taskId, style: "primary" });
+    kb.row({ text: "Set Verify API URL", callback_data: "ar_edit_api_url_" + task.taskId, style: "primary" }, { text: "Set API Token", callback_data: "ar_edit_api_token_" + task.taskId, style: "primary" });
+  } else {
+    body += "\n📢 Alert Channel: " + escapeHtml(task.alertChannel || "Not Set") + "\n🏷 Task Type: " + escapeHtml(task.taskType || "photo");
+    kb.row({ text: "Edit Alert Channel", callback_data: "task_edit_channel_" + task.taskId, style: "primary" }, { text: "Toggle Proof Type", callback_data: "task_edit_type_" + task.taskId, style: "primary" });
   }
-  kb.row({ text: "🔙 Back to Task", callback_data: "view_task_" + taskId, style: "primary" });
-  await ctx.editMessageText("<b>🤖 Auto Refer Verify Settings</b>\n\n<blockquote>" + body + "</blockquote>", { parse_mode: "HTML", reply_markup: kb }).catch(() => { });
+  kb.row({ text: "🗑️ Delete Task", callback_data: "task_delete_" + task.taskId, style: "danger" })
+    .row({ text: "🔙 Back to Manage Tasks", callback_data: "manage_tasks_menu", style: "primary" });
+  await ctx.editMessageText("<b>EDIT TASK · " + (autoRefer ? "AUTO REFER VERIFY" : "SCREENSHOT PROOF") + "</b>\n\n<blockquote>" + body + "</blockquote>", { parse_mode: "HTML", reply_markup: kb }).catch(() => { });
 }
+
+bot.callbackQuery(/^(?:task_view_|view_task_)/, async (ctx) => {
+  await ctx.answerCallbackQuery().catch(() => { });
+  if (!(await isAdmin(ctx.from.id))) return;
+  var taskId = ctx.callbackQuery.data.replace(/^task_view_|^view_task_/, "");
+  await renderTaskDetails(ctx, taskId);
+});
+
+bot.callbackQuery(/^(?:task_edit_(?!title_|reward_|link_|desc_|channel_|type_)|edit_task_)/, async (ctx) => {
+  await ctx.answerCallbackQuery().catch(() => { });
+  if (!(await isAdmin(ctx.from.id))) return;
+  var taskId = ctx.callbackQuery.data.replace(/^task_edit_|^edit_task_/, "");
+  await renderTaskEditPage(ctx, taskId);
+});
+
+bot.callbackQuery(/^task_set_mode_(screenshot|auto_refer)_(.+)$/, async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  var match = ctx.callbackQuery.data.match(/^task_set_mode_(screenshot|auto_refer)_(.+)$/);
+  var mode = match[1], taskId = match[2];
+  var update = mode === "auto_refer" ? { verifyMode: "auto_refer", taskType: "refer" } : { verifyMode: "screenshot", taskType: "photo" };
+  var task = await Task.findOneAndUpdate({ taskId: taskId }, { $set: update }, { new: true }).lean();
+  if (!task) return ctx.answerCallbackQuery({ text: "Task not found", show_alert: true }).catch(() => { });
+  await ctx.answerCallbackQuery({ text: mode === "auto_refer" ? "Auto Refer Verify selected" : "Screenshot Proof selected" }).catch(() => { });
+  await renderTaskEditPage(ctx, taskId);
+});
 
 async function renderTaskAccountPicker(ctx, taskId, isDraft) {
   if (!(await isOwner(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Only the bot owner can manage linked Telegram accounts", show_alert: true }).catch(() => { });
@@ -2417,7 +2510,7 @@ async function renderTaskAccountPicker(ctx, taskId, isDraft) {
     kb.row({ text: "👤 " + label, callback_data: (isDraft ? "ar_pickdraft_" : "ar_pick_" + taskId + "_") + accountId, style: "primary" });
   });
   kb.row({ text: "Clear selected account", callback_data: isDraft ? "ar_pickdraft_none" : "ar_pick_" + taskId + "_none", style: "danger" });
-  kb.row({ text: "Back", callback_data: isDraft ? "task_create_start" : "auto_refer_settings_" + taskId, style: "primary" });
+  kb.row({ text: "Back", callback_data: isDraft ? "task_create_start" : "task_edit_" + taskId, style: "primary" });
   var text = accounts.length ? "<b>Select a Linked Telegram Account</b>\n\nOnly visible owner-linked accounts are listed." : "<b>No visible linked Telegram accounts</b>\n\nThe owner can link or unhide an account in Account Manager.";
   await ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: kb }).catch(() => { });
 }
@@ -2425,7 +2518,7 @@ async function renderTaskAccountPicker(ctx, taskId, isDraft) {
 bot.callbackQuery(/^auto_refer_settings_/, async (ctx) => {
   await ctx.answerCallbackQuery().catch(() => { });
   if (!(await isAdmin(ctx.from.id))) return;
-  await renderAutoReferSettings(ctx, ctx.callbackQuery.data.replace("auto_refer_settings_", ""));
+  await renderTaskEditPage(ctx, ctx.callbackQuery.data.replace("auto_refer_settings_", ""));
 });
 
 bot.callbackQuery(/^switch_screenshot_/, async (ctx) => {
@@ -2433,7 +2526,7 @@ bot.callbackQuery(/^switch_screenshot_/, async (ctx) => {
   var taskId = ctx.callbackQuery.data.replace("switch_screenshot_", "");
   await Task.updateOne({ taskId: taskId }, { $set: { verifyMode: "screenshot", taskType: "photo" } });
   await ctx.answerCallbackQuery({ text: "Switched to Screenshot Proof" }).catch(() => { });
-  await renderTaskDetails(ctx, taskId);
+  await renderTaskEditPage(ctx, taskId);
 });
 
 bot.callbackQuery(/^ar_edit_target_/, async (ctx) => {
@@ -2452,6 +2545,22 @@ bot.callbackQuery(/^ar_edit_keywords_/, async (ctx) => {
   await ctx.editMessageText("Send comma-separated keywords. Send <code>-</code> to clear the filter.\n\nExample: approved, joined, verified", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "auto_refer_settings_" + taskId, style: "primary" }]] } }).catch(() => { });
 });
 
+bot.callbackQuery(/^ar_edit_api_url_/, async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  var taskId = ctx.callbackQuery.data.replace("ar_edit_api_url_", "");
+  userState[ctx.from.id] = "AUTO_REFER_SET_API_URL_" + taskId;
+  await ctx.answerCallbackQuery().catch(() => { });
+  await ctx.editMessageText("Send the public HTTPS verification endpoint URL. It must implement the Auto Refer Verify API contract. Send <code>-</code> to clear it.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "task_edit_" + taskId, style: "primary" }]] } }).catch(() => { });
+});
+
+bot.callbackQuery(/^ar_edit_api_token_/, async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  var taskId = ctx.callbackQuery.data.replace("ar_edit_api_token_", "");
+  userState[ctx.from.id] = "AUTO_REFER_SET_API_TOKEN_" + taskId;
+  await ctx.answerCallbackQuery().catch(() => { });
+  await ctx.editMessageText("Send the bearer token for this task's verification endpoint. The saved token is encrypted and never shown again. Send <code>-</code> to clear it.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "task_edit_" + taskId, style: "primary" }]] } }).catch(() => { });
+});
+
 bot.callbackQuery("ar_draft_target", async (ctx) => {
   if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
   var draft = global.taskCreation && global.taskCreation[ctx.from.id];
@@ -2468,6 +2577,24 @@ bot.callbackQuery("ar_draft_keywords", async (ctx) => {
   userState[ctx.from.id] = "AUTO_REFER_DRAFT_KEYWORDS";
   await ctx.answerCallbackQuery().catch(() => { });
   await ctx.editMessageText("Send comma-separated keywords. Send <code>-</code> to clear the filter.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "task_create_start", style: "primary" }]] } }).catch(() => { });
+});
+
+bot.callbackQuery("ar_draft_api_url", async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  var draft = global.taskCreation && global.taskCreation[ctx.from.id];
+  if (!draft || draft.verifyMode !== "auto_refer") return ctx.answerCallbackQuery({ text: "Draft expired", show_alert: true }).catch(() => { });
+  userState[ctx.from.id] = "AUTO_REFER_DRAFT_API_URL";
+  await ctx.answerCallbackQuery().catch(() => { });
+  await ctx.editMessageText("Send the public HTTPS verification endpoint URL for this task. Send <code>-</code> to clear it.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "task_create_start", style: "primary" }]] } }).catch(() => { });
+});
+
+bot.callbackQuery("ar_draft_api_token", async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  var draft = global.taskCreation && global.taskCreation[ctx.from.id];
+  if (!draft || draft.verifyMode !== "auto_refer") return ctx.answerCallbackQuery({ text: "Draft expired", show_alert: true }).catch(() => { });
+  userState[ctx.from.id] = "AUTO_REFER_DRAFT_API_TOKEN";
+  await ctx.answerCallbackQuery().catch(() => { });
+  await ctx.editMessageText("Send the bearer token for the verification endpoint. It is held only in memory until task creation.", { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "task_create_start", style: "primary" }]] } }).catch(() => { });
 });
 
 bot.callbackQuery("ar_draft_select_account", async (ctx) => {
@@ -2519,42 +2646,38 @@ bot.callbackQuery(/^ar_pick_/, async (ctx) => {
   var result = await Task.findOneAndUpdate({ taskId: taskId, verifyMode: "auto_refer" }, { $set: update }, { new: true }).lean();
   if (!result) return ctx.answerCallbackQuery({ text: "Auto Refer task not found", show_alert: true }).catch(() => { });
   await ctx.answerCallbackQuery({ text: "Telegram account updated" }).catch(() => { });
-  await renderAutoReferSettings(ctx, taskId);
+  await renderTaskEditPage(ctx, taskId);
 });
 
 bot.callbackQuery(/^manage_tg_accounts(?:_|$)/, async (ctx) => {
-  if (!(await isOwner(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Owner only", show_alert: true }).catch(() => { });
-  if (!ctx.chat || ctx.chat.type !== "private") return ctx.answerCallbackQuery({ text: "Open this option from the bot's private chat", show_alert: true }).catch(() => { });
-  await ctx.answerCallbackQuery().catch(() => { });
-  var miniAppUrl = await getMiniAppUrl();
-  if (!miniAppUrl || miniAppUrl.indexOf("https://") !== 0) {
-    return ctx.editMessageText("Telegram Account Manager needs a configured HTTPS Mini App URL.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "tasks_mode_auto_refer", style: "primary" }]] } }).catch(() => { });
-  }
-  var url = miniAppUrl.replace(/\/+$/, "") + "/admin?tab=tgaccounts";
-  await ctx.editMessageText("<b>Owner Account Manager</b>\n\nManage phone-linked Telegram accounts and visibility from the secure Mini App.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Open Account Manager", web_app: { url: url } }], [{ text: "Back to Auto Refer Tasks", callback_data: "tasks_mode_auto_refer", style: "primary" }]] } }).catch(() => { });
+  var data = ctx.callbackQuery.data;
+  var taskId = data.indexOf("manage_tg_accounts_") === 0 ? data.replace("manage_tg_accounts_", "") : "";
+  await showTaskTelegramAccountsLink(ctx, taskId ? "task_edit_" + taskId : "manage_tasks_menu");
 });
 
-bot.callbackQuery(/^del_task_/, async (ctx) => {
+bot.callbackQuery(/^(?:task_delete_|del_task_)/, async (ctx) => {
   if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
-  var tId = ctx.callbackQuery.data.replace("del_task_", "");
-  var task = await Task.findOne({ taskId: tId }).lean();
-  if (!task) { await ctx.answerCallbackQuery({ text: "Already deleted", show_alert: true }).catch(() => { }); return renderTaskModeSelection(ctx); }
-  var listMode = task.verifyMode === "auto_refer" ? "auto_refer" : "screenshot";
-  await Task.deleteOne({ taskId: tId });
+  var taskId = ctx.callbackQuery.data.replace(/^(?:task_delete_|del_task_)/, "");
+  var task = await Task.findOne({ taskId: taskId }).lean();
+  if (!task) {
+    await ctx.answerCallbackQuery({ text: "Task not found", show_alert: true }).catch(() => { });
+    return renderTaskManager(ctx);
+  }
+  await Task.deleteOne({ taskId: taskId });
   await logAdminAction(ctx.from.id, ctx.from.first_name || "Admin", "Task Deleted", task.title + " (" + task.taskId + ")", 0, null);
   await ctx.answerCallbackQuery({ text: "🗑️ Task Deleted!" }).catch(() => { });
-  await renderTaskManager(ctx, listMode);
+  await renderTaskManager(ctx);
 });
 
-bot.callbackQuery(/^toggle_task_/, async (ctx) => {
+bot.callbackQuery(/^(?:task_toggle_|toggle_task_)/, async (ctx) => {
   if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
-  var taskId = ctx.callbackQuery.data.replace("toggle_task_", "");
-  var task = await Task.findOne({ taskId });
+  var taskId = ctx.callbackQuery.data.replace(/^(?:task_toggle_|toggle_task_)/, "");
+  var task = await Task.findOne({ taskId: taskId });
   if (!task) return ctx.answerCallbackQuery({ text: "Not found", show_alert: true }).catch(() => { });
   task.isActive = task.isActive === false ? true : false;
   await task.save();
   await ctx.answerCallbackQuery({ text: task.isActive ? "Activated" : "Deactivated" }).catch(() => { });
-  await renderTaskManager(ctx, task.verifyMode === "auto_refer" ? "auto_refer" : "screenshot");
+  await renderTaskManager(ctx);
 });
 
 bot.callbackQuery(/^task_edit_title_/, async (ctx) => {
@@ -2606,6 +2729,7 @@ bot.callbackQuery(/^task_edit_type_/, async (ctx) => {
   var newType = (task.taskType || "photo") === "photo" ? "refer" : "photo";
   await Task.updateOne({ taskId: tId }, { taskType: newType });
   await ctx.answerCallbackQuery({ text: newType.toUpperCase() }).catch(() => { });
+  await renderTaskEditPage(ctx, tId);
 });
 
 function createTaskDraft(userId, verifyMode) {
@@ -2614,23 +2738,29 @@ function createTaskDraft(userId, verifyMode) {
   global.taskCreation[userId] = {
     taskId: newTaskId, title: null, reward: null, link: null, description: null,
     expiryMinutes: null, verifyMode: verifyMode === "auto_refer" ? "auto_refer" : "screenshot",
-    targetBot: "", keywords: [], telegramAccountId: "", telegramAccount: ""
+    targetBot: "", keywords: [], verifyApiUrl: "", verifyApiToken: "", telegramAccountId: "", telegramAccount: ""
   };
   return newTaskId;
 }
 
+async function beginTaskCreation(ctx, verifyMode) {
+  var mode = verifyMode === "auto_refer" ? "auto_refer" : "screenshot";
+  var newTaskId = createTaskDraft(ctx.from.id, mode);
+  var title = mode === "auto_refer" ? "Auto Refer Verify Task" : "Screenshot Proof Task";
+  var note = mode === "auto_refer" ? "\nSet the target bot, keywords, HTTPS verification API, and API token in the next page." : "\nThe existing screenshot-proof task workflow is unchanged.";
+  await ctx.editMessageText("<b>" + title + "</b>\n\nTask ID: <code>" + newTaskId + "</code>" + note, { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Continue to Create Task", callback_data: "task_create_start", style: "success" }], [{ text: "Back", callback_data: "manage_tasks_menu", style: "primary" }]] } }).catch(() => { });
+}
+
 bot.callbackQuery("adm_create_task", async (ctx) => {
-  ctx.answerCallbackQuery().catch(() => { });
+  await ctx.answerCallbackQuery().catch(() => { });
   if (!(await isAdmin(ctx.from.id))) return;
-  var newTaskId = createTaskDraft(ctx.from.id, "screenshot");
-  await ctx.editMessageText("<b>Screenshot Proof Task</b>\n\nTask ID: <code>" + newTaskId + "</code>", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Continue to Create Task", callback_data: "task_create_start", style: "success" }], [{ text: "Back", callback_data: "tasks_mode_screenshot", style: "primary" }]] } }).catch(() => { });
+  await beginTaskCreation(ctx, "screenshot");
 });
 
 bot.callbackQuery("adm_create_auto_refer_task", async (ctx) => {
-  ctx.answerCallbackQuery().catch(() => { });
+  await ctx.answerCallbackQuery().catch(() => { });
   if (!(await isAdmin(ctx.from.id))) return;
-  var newTaskId = createTaskDraft(ctx.from.id, "auto_refer");
-  await ctx.editMessageText("<b>Auto Refer Verify Task</b>\n\nTask ID: <code>" + newTaskId + "</code>\n\nAdd title, reward, link, target bot, keywords, and an owner-linked Telegram account.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Continue to Create Task", callback_data: "task_create_start", style: "success" }], [{ text: "Back", callback_data: "tasks_mode_auto_refer", style: "primary" }]] } }).catch(() => { });
+  await beginTaskCreation(ctx, "auto_refer");
 });
 
 bot.callbackQuery("task_create_start", async (ctx) => {
@@ -2651,12 +2781,12 @@ async function renderCreateTaskPanel(ctx) {
     .row({ text: autoRefer ? "Start Bot URL" : "Task Link", callback_data: "task_field_link", style: "primary" })
     .row({ text: "Description", callback_data: "task_field_desc", style: "primary" });
   if (autoRefer) {
-    bodyText += "\nTarget Bot: " + escapeHtml(temp.targetBot || "Not Set") + "\nKeywords: " + escapeHtml(formatTaskKeywords(temp.keywords)) + "\nTelegram Account: " + escapeHtml(temp.telegramAccount || "Not selected");
+    bodyText += "\nTarget Bot: " + escapeHtml(temp.targetBot || "Not Set") + "\nKeywords: " + escapeHtml(formatTaskKeywords(temp.keywords)) + "\nVerify API: " + escapeHtml(temp.verifyApiUrl || "Not configured") + "\nAPI token: " + (temp.verifyApiToken ? "Configured" : "Not configured");
     text = "<b>Create New Auto Refer Verify Task</b>\n\n<blockquote>" + bodyText + "</blockquote>";
     kb.row({ text: "🤖 Set Target Bot", callback_data: "ar_draft_target", style: "primary" })
-      .row({ text: "🔤 Set Keywords", callback_data: "ar_draft_keywords", style: "primary" });
-    if (await isOwner(ctx.from.id)) kb.row({ text: "👤 Select Telegram Account", callback_data: "ar_draft_select_account", style: "primary" });
-    else bodyText += "\nTelegram account selection: Bot owner only";
+      .row({ text: "🔤 Set Keywords", callback_data: "ar_draft_keywords", style: "primary" })
+      .row({ text: "🔌 Set Verify API URL", callback_data: "ar_draft_api_url", style: "primary" })
+      .row({ text: "🔐 Set API Token", callback_data: "ar_draft_api_token", style: "primary" });
   } else {
     kb.row({ text: "Time Limit", callback_data: "task_field_timelimit", style: "primary" });
   }
@@ -2736,6 +2866,8 @@ bot.callbackQuery("task_field_submit", async (ctx) => {
   if (!temp.reward) missing.push("Reward");
   if (!temp.link) missing.push("Link");
   if (temp.verifyMode === "auto_refer" && !temp.targetBot) missing.push("Target Bot");
+  if (temp.verifyMode === "auto_refer" && !temp.verifyApiUrl) missing.push("Verify API URL");
+  if (temp.verifyMode === "auto_refer" && !temp.verifyApiToken) missing.push("Verify API Token");
   if (missing.length > 0) return ctx.answerCallbackQuery({ text: "Missing: " + missing.join(", "), show_alert: true }).catch(() => { });
   var alertChannel = await getConfig("default_task_alert_channel", "Not Set");
   var expiresAt = null;
@@ -2747,6 +2879,8 @@ bot.callbackQuery("task_field_submit", async (ctx) => {
       description: temp.description || "", taskType: autoRefer ? "refer" : "photo",
       verifyMode: autoRefer ? "auto_refer" : "screenshot",
       targetBot: autoRefer ? temp.targetBot : "", keywords: autoRefer ? (temp.keywords || []) : [],
+      verifyApiUrl: autoRefer ? temp.verifyApiUrl : "",
+      verifyApiTokenEncrypted: autoRefer ? encryptTgSecret(temp.verifyApiToken, "task-verify-api:" + temp.taskId) : "",
       telegramAccountId: autoRefer ? (temp.telegramAccountId || "") : "",
       telegramAccount: autoRefer ? (temp.telegramAccount || "") : "",
       button: autoRefer ? { text: "Start Bot", url: temp.link } : null,
@@ -2756,7 +2890,7 @@ bot.callbackQuery("task_field_submit", async (ctx) => {
     await logAdminAction(ctx.from.id, ctx.from.first_name || "Admin", "Task Created", temp.title, temp.reward);
     delete global.taskCreation[ctx.from.id];
     var bodyText = "Task ID: <code>" + escapeHtml(temp.taskId) + "</code>\nName: " + escapeHtml(temp.title) + "\nReward: " + RUPEE + Number(temp.reward).toFixed(2) + "\nLink: " + escapeHtml(temp.link) + "\nMode: " + (autoRefer ? "🤖 Auto Refer Verify" : "📸 Screenshot Proof") + "\n";
-    if (autoRefer) bodyText += "Target Bot: @" + escapeHtml(temp.targetBot) + "\nKeywords: " + escapeHtml(formatTaskKeywords(temp.keywords)) + "\nTelegram Account: " + escapeHtml(temp.telegramAccount || "No active account added") + "\n";
+    if (autoRefer) bodyText += "Target Bot: @" + escapeHtml(temp.targetBot) + "\nKeywords: " + escapeHtml(formatTaskKeywords(temp.keywords)) + "\nVerification API: " + escapeHtml(temp.verifyApiUrl) + "\n";
     if (temp.description) bodyText += "Description: " + escapeHtml(temp.description) + "\n";
     if (temp.expiryMinutes) bodyText += "Time Limit: " + formatMinutes(temp.expiryMinutes) + "\n";
     else bodyText += "Time Limit: None\n";
@@ -5235,9 +5369,11 @@ bot.command("admin", async (ctx) => {
 });
 
 async function submitTaskReferValue(ctx, taskId, referValue) {
+  try {
   var userId = ctx.from.id;
   var task = await Task.findOne({ taskId: taskId });
   if (!task) return ctx.reply("❌ Task not found").catch(() => { });
+  if (task.verifyMode === "auto_refer") return ctx.reply("Auto Refer tasks are verified with the Verify button. You do not need to send a referral link or number.", { reply_markup: { inline_keyboard: [[{ text: "✅ Verify", callback_data: "task_verify_" + taskId, style: "success" }]] } }).catch(() => { });
   if (task.completedUsers.indexOf(userId) >= 0) return ctx.reply("❌ Already completed!").catch(() => { });
   if (task.expiresAt && new Date(task.expiresAt) <= new Date()) return ctx.reply("❌ Task expired!").catch(() => { });
   var cleanValue = String(referValue || "").trim().slice(0, 500);
@@ -5252,6 +5388,10 @@ async function submitTaskReferValue(ctx, taskId, referValue) {
     await ctx.api.sendMessage(alertChannel, caption, { parse_mode: "HTML", reply_markup: kb }).catch(() => { });
   }
   return ctx.reply("Task Submitted!\n\nTask: " + escapeHtml(task.title) + "\nReward: " + RUPEE + task.reward + "\n\nWait for admin approval.", { parse_mode: "HTML", reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
+  } catch (error) {
+    console.error("Task referral submission error:", error && error.message || error);
+    return ctx.reply("❌ We could not record your task submission. Please try again.").catch(() => { });
+  }
 }
 
 bot.on("message:text", async (ctx, next) => {
@@ -5603,7 +5743,7 @@ async function handleAdminTextInput(ctx, text, userId, state) {
       var handledAB = await handleAutoBankInput(ctx, text, userId, state);
       if (handledAB) return true;
     }
-    var adminOnlyPrefixes = ["BROADCAST_WAIT_MSG", "BROADCAST_ADD_BUTTONS", "BROADCAST_TO_CHANNELS", "WAITING_ADMIN_ADD", "WAITING_NEW_OWNER", "WAITING_TAX_PERCENT", "QP_SET_TAX", "BAN_USER_WAIT", "UNBAN_USER_WAIT", "BAN_WALLET_WAIT", "WAITING_FOR_ADD_BAL", "WAITING_FOR_REM_BAL", "WAITING_FOR_TRACKER_ID", "WAITING_FOR_USER_MESSAGE", "TASK_FIELD_NAME", "TASK_FIELD_REWARD", "TASK_FIELD_LINK", "TASK_FIELD_DESC", "TASK_FIELD_CUSTOM_TIME", "AUTO_REFER_DRAFT_TARGET", "AUTO_REFER_DRAFT_KEYWORDS", "AUTO_REFER_SET_TARGET_", "AUTO_REFER_SET_KEYWORDS_", "TASK_EDIT_DESC_", "TASK_EDIT_TITLE_", "TASK_EDIT_REWARD_", "TASK_EDIT_LINK_", "TASK_EDIT_CHANNEL_", "WAITING_TASK_ALERT_CHANNEL", "TASK_SEARCH", "WAITING_REDEEM_CODES", "WAITING_AMAZON_CODES", "LIVEFUND_WAIT_AMOUNT", "CH_EDIT_LINK_", "SL_EDIT_", "EDIT_WELCOME_TEXT", "EDIT_FOOTER_TEXT", "EDIT_START_TITLE", "EDIT_START_LINK_PREFIX", "EDIT_START_LINK_CLICKABLE", "EDIT_START_URL", "SUPPORT_SET", "GW_WAIT_NAME_V2", "GW_WAIT_URL_V2_", "GW_EDIT_URL_", "GW_MIN_", "GW_MAX_", "GW_PAYOUT_", "ADD_CHANNEL_WAIT", "SET_PAYOUT_CHANNEL", "ADD_SOCIAL_LINK", "ADMWD_MIN_", "ADMWD_MAX_", "UADD_WAIT_", "UREM_WAIT_", "UMSG_WAIT_", "UNKNOWN_CMD_EDIT_TEXT", "KBC_EDIT_NAME_", "APC_EDIT_NAME_", "QP_WHITELIST_ADD", "QP_WHITELIST_REMOVE", "AUTO_UPI_SIMPLE_NAME", "AUTO_UPI_SIMPLE_URL_", "AUTO_UPI_ADVANCED_INPUT", "AUTO_UPI_EDIT_NAME_", "AUTO_UPI_EDIT_URL_", "AUTO_UPI_MIN_", "AUTO_UPI_MAX_", "AUTO_UPI_PAYOUT_"];
+    var adminOnlyPrefixes = ["BROADCAST_WAIT_MSG", "BROADCAST_ADD_BUTTONS", "BROADCAST_TO_CHANNELS", "WAITING_ADMIN_ADD", "WAITING_NEW_OWNER", "WAITING_TAX_PERCENT", "QP_SET_TAX", "BAN_USER_WAIT", "UNBAN_USER_WAIT", "BAN_WALLET_WAIT", "WAITING_FOR_ADD_BAL", "WAITING_FOR_REM_BAL", "WAITING_FOR_TRACKER_ID", "WAITING_FOR_USER_MESSAGE", "TASK_FIELD_NAME", "TASK_FIELD_REWARD", "TASK_FIELD_LINK", "TASK_FIELD_DESC", "TASK_FIELD_CUSTOM_TIME", "AUTO_REFER_DRAFT_TARGET", "AUTO_REFER_DRAFT_KEYWORDS", "AUTO_REFER_DRAFT_API_URL", "AUTO_REFER_DRAFT_API_TOKEN", "AUTO_REFER_SET_TARGET_", "AUTO_REFER_SET_KEYWORDS_", "AUTO_REFER_SET_API_URL_", "AUTO_REFER_SET_API_TOKEN_",  "TASK_EDIT_DESC_", "TASK_EDIT_TITLE_", "TASK_EDIT_REWARD_", "TASK_EDIT_LINK_", "TASK_EDIT_CHANNEL_", "WAITING_TASK_ALERT_CHANNEL", "TASK_SEARCH", "WAITING_REDEEM_CODES", "WAITING_AMAZON_CODES", "LIVEFUND_WAIT_AMOUNT", "CH_EDIT_LINK_", "SL_EDIT_", "EDIT_WELCOME_TEXT", "EDIT_FOOTER_TEXT", "EDIT_START_TITLE", "EDIT_START_LINK_PREFIX", "EDIT_START_LINK_CLICKABLE", "EDIT_START_URL", "SUPPORT_SET", "GW_WAIT_NAME_V2", "GW_WAIT_URL_V2_", "GW_EDIT_URL_", "GW_MIN_", "GW_MAX_", "GW_PAYOUT_", "ADD_CHANNEL_WAIT", "SET_PAYOUT_CHANNEL", "ADD_SOCIAL_LINK", "ADMWD_MIN_", "ADMWD_MAX_", "UADD_WAIT_", "UREM_WAIT_", "UMSG_WAIT_", "UNKNOWN_CMD_EDIT_TEXT", "KBC_EDIT_NAME_", "APC_EDIT_NAME_", "QP_WHITELIST_ADD", "QP_WHITELIST_REMOVE", "AUTO_UPI_SIMPLE_NAME", "AUTO_UPI_SIMPLE_URL_", "AUTO_UPI_ADVANCED_INPUT", "AUTO_UPI_EDIT_NAME_", "AUTO_UPI_EDIT_URL_", "AUTO_UPI_MIN_", "AUTO_UPI_MAX_", "AUTO_UPI_PAYOUT_"];
     var isAdminOnly = adminOnlyPrefixes.some(function(p) { return state === p || (p.slice(-1) === "_" && state.indexOf(p) === 0); });
     if (!isAdminOnly) return false;
     if (state === "BROADCAST_WAIT_MSG") {
@@ -5843,7 +5983,47 @@ async function handleAdminTextInput(ctx, text, userId, state) {
       var parsedKeywords = parseTaskKeywords(text);
       await Task.updateOne({ taskId: keywordTaskId, verifyMode: "auto_refer" }, { keywords: parsedKeywords });
       delete userState[userId];
-      await ctx.reply("✅ Keywords updated: " + escapeHtml(formatTaskKeywords(parsedKeywords)), { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back to Auto Refer Settings", callback_data: "auto_refer_settings_" + keywordTaskId, style: "primary" }]] } }).catch(() => { });
+      await ctx.reply("✅ Keywords updated: " + escapeHtml(formatTaskKeywords(parsedKeywords)), { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back to Task Edit", callback_data: "task_edit_" + keywordTaskId, style: "primary" }]] } }).catch(() => { });
+      return true;
+    }
+    if (state === "AUTO_REFER_DRAFT_API_URL" || state.indexOf("AUTO_REFER_SET_API_URL_") === 0) {
+      var isDraftApiUrl = state === "AUTO_REFER_DRAFT_API_URL";
+      var apiUrlTaskId = isDraftApiUrl ? "" : state.replace("AUTO_REFER_SET_API_URL_", "");
+      var apiUrlValue = "";
+      if (text.trim() !== "-") {
+        apiUrlValue = normalizeAutoVerifyApiUrl(text);
+        if (!apiUrlValue) { await ctx.reply("❌ Enter a public HTTPS URL (no username/password in URL). Send <code>-</code> to clear it.", { parse_mode: "HTML" }).catch(() => { }); return true; }
+        try { apiUrlValue = await assertPublicAutoVerifyApiUrl(apiUrlValue); }
+        catch (e) { await ctx.reply("❌ " + escapeHtml(e.message), { parse_mode: "HTML" }).catch(() => { }); return true; }
+      }
+      if (isDraftApiUrl) {
+        var apiUrlDraft = global.taskCreation && global.taskCreation[userId];
+        if (!apiUrlDraft || apiUrlDraft.verifyMode !== "auto_refer") { delete userState[userId]; await ctx.reply("❌ Draft expired.").catch(() => { }); return true; }
+        apiUrlDraft.verifyApiUrl = apiUrlValue;
+      } else {
+        await Task.updateOne({ taskId: apiUrlTaskId, verifyMode: "auto_refer" }, { verifyApiUrl: apiUrlValue });
+      }
+      delete userState[userId];
+      if (isDraftApiUrl) await renderCreateTaskPanel(ctx);
+      else await ctx.reply("✅ Verification endpoint updated.", { reply_markup: { inline_keyboard: [[{ text: "Back to Task Edit", callback_data: "task_edit_" + apiUrlTaskId, style: "primary" }]] } }).catch(() => { });
+      return true;
+    }
+    if (state === "AUTO_REFER_DRAFT_API_TOKEN" || state.indexOf("AUTO_REFER_SET_API_TOKEN_") === 0) {
+      var isDraftApiToken = state === "AUTO_REFER_DRAFT_API_TOKEN";
+      var apiTokenTaskId = isDraftApiToken ? "" : state.replace("AUTO_REFER_SET_API_TOKEN_", "");
+      var tokenValue = text.trim() === "-" ? "" : text.trim();
+      if (tokenValue && (tokenValue.length < 16 || tokenValue.length > 512 || !/^[A-Za-z0-9._~+\/-]+=*$/.test(tokenValue))) { await ctx.reply("❌ Token must be 16–512 characters using bearer-token characters only. Send <code>-</code> to clear it.", { parse_mode: "HTML" }).catch(() => { }); return true; }
+      if (isDraftApiToken) {
+        var apiTokenDraft = global.taskCreation && global.taskCreation[userId];
+        if (!apiTokenDraft || apiTokenDraft.verifyMode !== "auto_refer") { delete userState[userId]; await ctx.reply("❌ Draft expired.").catch(() => { }); return true; }
+        apiTokenDraft.verifyApiToken = tokenValue;
+      } else {
+        var encryptedToken = tokenValue ? encryptTgSecret(tokenValue, "task-verify-api:" + apiTokenTaskId) : "";
+        await Task.updateOne({ taskId: apiTokenTaskId, verifyMode: "auto_refer" }, { verifyApiTokenEncrypted: encryptedToken });
+      }
+      delete userState[userId];
+      if (isDraftApiToken) await renderCreateTaskPanel(ctx);
+      else await ctx.reply("✅ Verification token " + (tokenValue ? "saved (encrypted)." : "cleared."), { reply_markup: { inline_keyboard: [[{ text: "Back to Task Edit", callback_data: "task_edit_" + apiTokenTaskId, style: "primary" }]] } }).catch(() => { });
       return true;
     }
     if (state.indexOf("TASK_EDIT_DESC_") === 0) {
@@ -6340,7 +6520,7 @@ bot.callbackQuery(/^do_task_/, async (ctx) => {
   if (autoRefer) {
     var startUrl = task.button && task.button.url ? task.button.url : task.link;
     taskButtons.push([{ text: (task.button && task.button.text) || "Start Bot", url: startUrl }]);
-    taskButtons.push([{ text: "Submit Refer Link / ID", callback_data: "task_refer_" + taskId, style: "primary" }]);
+    taskButtons.push([{ text: "✅ Verify", callback_data: "task_verify_" + taskId, style: "success" }]);
   } else {
     taskButtons.push([{ text: "Task Link", url: task.link, style: "primary" }]);
     taskButtons.push([{ text: "Upload Screenshot", callback_data: "task_upload_" + taskId, style: "primary" }]);
@@ -6348,6 +6528,69 @@ bot.callbackQuery(/^do_task_/, async (ctx) => {
   }
   taskButtons.push([{ text: "Back", callback_data: "back_to_tasks", style: "primary" }]);
   await ctx.editMessageText("<b>Task Details</b>\n\n<blockquote>" + bodyText + "</blockquote>", { parse_mode: "HTML", reply_markup: { inline_keyboard: taskButtons } }).catch(() => { });
+});
+
+var autoReferVerifyLocks = new Set();
+
+bot.callbackQuery(/^task_verify_/, async (ctx) => {
+  var userId = Number(ctx.from.id);
+  var taskId = ctx.callbackQuery.data.replace("task_verify_", "");
+  var lockKey = taskId + ":" + userId;
+  if (autoReferVerifyLocks.has(lockKey)) return ctx.answerCallbackQuery({ text: "Verification is already running." }).catch(() => { });
+  autoReferVerifyLocks.add(lockKey);
+  try {
+    var task = await Task.findOne({ taskId: taskId, isComplete: true }).lean();
+    if (!task || task.verifyMode !== "auto_refer") return ctx.answerCallbackQuery({ text: "Auto Refer task not found.", show_alert: true }).catch(() => { });
+    if (task.isActive === false) return ctx.answerCallbackQuery({ text: "This task is not active.", show_alert: true }).catch(() => { });
+    if ((task.completedUsers || []).some(function(id) { return Number(id) === userId; })) return ctx.answerCallbackQuery({ text: "You have already completed this task.", show_alert: true }).catch(() => { });
+    if (task.expiresAt && new Date(task.expiresAt) <= new Date()) return ctx.answerCallbackQuery({ text: "This task has expired.", show_alert: true }).catch(() => { });
+    if (!task.verifyApiUrl || !task.verifyApiTokenEncrypted) return ctx.answerCallbackQuery({ text: "This task's verification API is not configured yet. Contact the task admin.", show_alert: true }).catch(() => { });
+
+    await ctx.answerCallbackQuery({ text: "Checking your completion…" }).catch(() => { });
+    var apiUrl = await assertPublicAutoVerifyApiUrl(task.verifyApiUrl);
+    var apiToken = decryptTgSecret(task.verifyApiTokenEncrypted, "task-verify-api:" + task.taskId);
+    var apiResponse = await axios.post(apiUrl, {
+      contractVersion: 1,
+      taskId: task.taskId,
+      title: task.title,
+      targetBot: task.targetBot,
+      keywords: task.keywords || [],
+      taskLink: task.link,
+      telegramUserId: String(userId),
+      telegramUsername: ctx.from.username || ""
+    }, {
+      headers: { Authorization: "Bearer " + apiToken, "Content-Type": "application/json", Accept: "application/json", "X-Idempotency-Key": crypto.createHash("sha256").update(task.taskId + ":" + userId).digest("hex") },
+      timeout: 10000,
+      maxRedirects: 0,
+      maxContentLength: 64 * 1024,
+      maxBodyLength: 16 * 1024
+    });
+    if (!apiResponse.data || typeof apiResponse.data.verified !== "boolean") throw new Error("Verifier returned an invalid response.");
+    if (apiResponse.data.verified !== true) return ctx.api.sendMessage(userId, "Not verified yet. Finish the task in the target bot, then tap Verify again.", { reply_markup: { inline_keyboard: [[{ text: "✅ Verify", callback_data: "task_verify_" + taskId, style: "success" }], [{ text: "Back to Tasks", callback_data: "back_to_tasks", style: "primary" }]] } }).catch(() => { });
+
+    var claimed = await Task.updateOne({ taskId: taskId, completedUsers: { $ne: userId }, isActive: { $ne: false } }, { $addToSet: { completedUsers: userId } });
+    if (!claimed.modifiedCount) return ctx.api.sendMessage(userId, "You have already completed this task.", { reply_markup: { inline_keyboard: [[{ text: "Back to Tasks", callback_data: "back_to_tasks", style: "primary" }]] } }).catch(() => { });
+    try {
+      var user = await getUser(userId);
+      var reward = Number(task.reward) || 0;
+      user.balance = (Number(user.balance) || 0) + reward;
+      await user.save();
+      var submissionId = "AR" + Date.now().toString(36).toUpperCase() + crypto.randomBytes(4).toString("hex").toUpperCase();
+      await TaskSubmission.create({ submissionId: submissionId, userId: userId, userName: user.firstName || "User", taskId: task.taskId, taskTitle: task.title, reward: reward, photoFileId: "AUTO_VERIFIED: @" + String(task.targetBot || ""), status: "Approved" }).catch(function(error) {
+        console.error("Auto Refer submission record error:", error && error.message || error);
+      });
+      await logBalanceHistory(userId, "Task Auto-Verified (" + task.title + ")", reward).catch(function(error) { console.error("Auto Refer balance log error:", error && error.message || error); });
+      return ctx.api.sendMessage(userId, "✅ <b>Task verified!</b>\n\n" + escapeHtml(task.title) + "\nReward: " + RUPEE + reward.toFixed(2) + " added to your balance.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back to Tasks", callback_data: "back_to_tasks", style: "primary" }]] } }).catch(() => { });
+    } catch (error) {
+      await Task.updateOne({ taskId: taskId }, { $pull: { completedUsers: userId } }).catch(() => { });
+      throw error;
+    }
+  } catch (error) {
+    console.error("Auto Refer verification error:", error && error.message || error);
+    return ctx.api.sendMessage(userId, "We could not reach the verification service. Please try again later.", { reply_markup: { inline_keyboard: [[{ text: "✅ Try Verify Again", callback_data: "task_verify_" + taskId, style: "success" }]] } }).catch(() => { });
+  } finally {
+    autoReferVerifyLocks.delete(lockKey);
+  }
 });
 
 bot.callbackQuery("back_to_tasks", async (ctx) => {
@@ -6383,6 +6626,7 @@ bot.callbackQuery(/^task_refer_/, async (ctx) => {
   var taskId = ctx.callbackQuery.data.replace("task_refer_", "");
   var task = await Task.findOne({ taskId: taskId });
   if (!task) return ctx.answerCallbackQuery({ text: "Task not found", show_alert: true }).catch(() => { });
+  if (task.verifyMode === "auto_refer") return ctx.answerCallbackQuery({ text: "Use the Verify button for this task; no referral details are needed.", show_alert: true }).catch(() => { });
   if (task.completedUsers.indexOf(userId) >= 0) return ctx.answerCallbackQuery({ text: "Already submitted!", show_alert: true }).catch(() => { });
   await ctx.answerCallbackQuery().catch(() => { });
   userState[userId] = "TASK_REFER_" + taskId;
