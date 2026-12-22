@@ -1130,8 +1130,8 @@ const tg = window.Telegram?.WebApp;
 if (tg) {
   tg.ready();
   tg.expand();
-  tg.setHeaderColor('#f7f6f1');
-  tg.setBackgroundColor('#f7f6f1');
+  tg.setHeaderColor('#050505');
+  tg.setBackgroundColor('#050505');
   try { if (tg.enableVerticalSwipes) tg.enableVerticalSwipes(); } catch (e) {}
 }
 
@@ -1388,18 +1388,16 @@ async function loadPaymentMethods() {
     return;
   }
 
+  if (!data.methods.length) {
+    listEl.innerHTML = '<div class="payment-methods-empty">No withdrawal methods are currently active.</div>';
+    return;
+  }
+
   let html = '';
   data.methods.forEach(m => {
     let display = (m.value && m.value !== 'Not Set') ? m.value : 'Not Set';
-    // Map emoji icons to Lucide
-    const iconMap = {
-      '👛': 'wallet',
-      '⚡': 'zap',
-      '🏦': 'landmark',
-      '📧': 'mail',
-      '🎁': 'gift'
-    };
-    const iconName = iconMap[m.icon] || 'circle';
+    // Payment method icons are Lucide names supplied by the API.
+    const iconName = /^[a-z-]+$/.test(m.icon || '') ? m.icon : 'credit-card';
     html += `<div class="payment-item">
       <span><i data-lucide="${iconName}"></i> ${escapeHtml(m.name)}</span>
       <span>${escapeHtml(display)}</span>

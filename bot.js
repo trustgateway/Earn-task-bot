@@ -6338,13 +6338,18 @@ app.get("/miniapp/api/payment-methods/:userId", async (req, res) => {
     if (!assertMiniAppOwnership(req, res, uid)) return;
     var user = await User.findOne({ userId: uid }).lean();
     if (!user) return res.json({ success: false, error: "User not found" });
+    var withdrawEnabled = (await getConfig("withdraw_enabled", true)) !== false;
+    var activeSettings = withdrawEnabled ? await WithdrawSettings.find({
+      method: { $in: ["upi", "bank", "amazon", "redeem"] },
+      isActive: true
+    }).lean() : [];
+    var activeMethodKeys = new Set(activeSettings.map(function(setting) { return setting.method; }));
     var methods = [
-      { name: "Wallet", icon: "👛", value: user.walletNumber || user.walletAccount || "Not Set" },
-      { name: "UPI", icon: "⚡", value: user.upiId || "Not Set" },
-      { name: "Bank", icon: "🏦", value: (user.bankAccNo && user.bankAccNo !== "Not Set") ? (user.bankAccNo + " (" + (user.bankIfsc || "") + ")") : "Not Set" },
-      { name: "Amazon", icon: "📧", value: user.amazonEmail || "Not Set" },
-      { name: "Redeem Code", icon: "🎁", value: user.redeemCodeAddr || "Not Set" }
-    ];
+      { key: "upi", name: "UPI", icon: "zap", value: user.upiId || "Not Set" },
+      { key: "bank", name: "Bank", icon: "landmark", value: (user.bankAccNo && user.bankAccNo !== "Not Set") ? (user.bankAccNo + " (" + (user.bankIfsc || "") + ")") : "Not Set" },
+      { key: "amazon", name: "Amazon Pay", icon: "shopping-bag", value: user.amazonEmail || "Not Set" },
+      { key: "redeem", name: "Redeem Code", icon: "gift", value: user.redeemCodeAddr || "Not Set" }
+    ].filter(function(method) { return activeMethodKeys.has(method.key); });
     res.json({ success: true, methods: methods });
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
