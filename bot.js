@@ -6205,8 +6205,8 @@ async function computeMiniAppWithdrawTax(amount, ws) {
 }
 
 async function getMiniAppWithdrawLimits(ws) {
-  var minW = ws && Number(ws.minAmount) > 0 ? Number(ws.minAmount) : (Number(await getConfig("min_withdraw", 0)) || 0);
-  var maxW = ws && Number(ws.maxAmount) > 0 ? Number(ws.maxAmount) : (Number(await getConfig("max_withdraw", 0)) || 0);
+  var minW = ws && Number(ws.minAmount) > 0 ? Number(ws.minAmount) : (Number(await getConfig("min_withdraw", 10)) || 10);
+  var maxW = ws && Number(ws.maxAmount) > 0 ? Number(ws.maxAmount) : (Number(await getConfig("max_withdraw", 10000)) || 10000);
   return { minW: minW, maxW: maxW };
 }
 
@@ -6275,11 +6275,32 @@ app.get("/miniapp/api/config", async (req, res) => {
       ownerId: await getConfig("owner_id", MAIN_OWNER_ID),
       addFundEnabled: await getAddFundEnabled(),
       withdrawEnabled: (await getConfig("withdraw_enabled", true)) !== false,
+      withdrawMethods: [],
+      botFund: null,
       btn_home: await getConfig("btn_home", "HOME"),
       btn_task: await getConfig("btn_task", "TASK"),
       btn_pay: await getConfig("btn_pay", "PAY"),
       btn_profile: await getConfig("btn_profile", "PROFILE")
     };
+    if (config.withdrawEnabled) {
+      var enabledWithdrawSettings = await WithdrawSettings.find({
+        method: { $in: ["upi", "bank", "amazon", "redeem"] },
+        isActive: true
+      }).lean();
+      config.withdrawMethods = enabledWithdrawSettings.map(function(method) {
+        return {
+          key: method.method,
+          minAmount: Number(method.minAmount) || 0,
+          maxAmount: Number(method.maxAmount) || 0
+        };
+      });
+    }
+    var liveFund = await LiveFund.findOne({ key: "main_fund" }).lean();
+    if (liveFund && liveFund.isActive) {
+      config.botFund = {
+        running: Math.max(0, (Number(liveFund.totalFund) || 0) - (Number(liveFund.usedFund) || 0))
+      };
+    }
     res.json({ success: true, config: config });
   } catch (e) { res.json({ success: false, error: e.message }); }
 });
@@ -6423,7 +6444,7 @@ app.post("/miniapp/api/withdraw", async (req, res) => {
     var methodKey = String(body.method || "").trim().toLowerCase();
     if (!uid) return res.json({ success: false, error: "Invalid user" });
     if (!assertMiniAppOwnership(req, res, uid)) return;
-    var methodMap = { upi: "upi", bank: "bank", wallet: "wallet", amazon: "amazon", redeem: "redeem" };
+    var methodMap = { upi: "upi", bank: "bank", amazon: "amazon", redeem: "redeem" };
     var mappedKey = methodMap[methodKey];
     if (!mappedKey) return res.json({ success: false, error: "Invalid method" });
     var withdrawEnabled = await getConfig("withdraw_enabled", true);
@@ -6433,8 +6454,8 @@ app.post("/miniapp/api/withdraw", async (req, res) => {
     if (user.isBanned) return res.json({ success: false, error: "You are banned from using this bot." });
     if (isNaN(amt) || amt <= 0) return res.json({ success: false, error: "Invalid amount" });
     var ws = null;
-    if (["upi", "bank", "amazon", "redeem"].indexOf(mappedKey) >= 0) ws = await WithdrawSettings.findOne({ method: mappedKey }).lean();
-    if (ws && ws.isActive === false) return res.json({ success: false, error: mappedKey.toUpperCase() + " withdrawals are disabled" });
+    ws = await WithdrawSettings.findOne({ method: mappedKey }).lean();
+    if (!ws || ws.isActive !== true) return res.json({ success: false, error: mappedKey.toUpperCase() + " withdrawals are disabled" });
     var limits = await getMiniAppWithdrawLimits(ws);
     if (limits.minW > 0 && amt < limits.minW) return res.json({ success: false, error: "Minimum withdrawal is " + RUPEE + limits.minW });
     if (limits.maxW > 0 && amt > limits.maxW) return res.json({ success: false, error: "Maximum withdrawal is " + RUPEE + limits.maxW });

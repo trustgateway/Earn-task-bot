@@ -1889,3 +1889,344 @@ input[type="number"] {
   font-size: 12px;
   font-weight: 800;
 }
+
+/* ============================================================
+   ✨ PREMIUM IVORY & KHAKI MINI APP THEME
+   Shared across Home, Task, Pay, Gift, Profile and History.
+   ============================================================ */
+:root {
+  color-scheme: light;
+  --premium-bg: #f7f6f1;
+  --premium-surface: #ffffff;
+  --premium-ink: #29271f;
+  --premium-muted: #827c6d;
+  --premium-khaki: #91815b;
+  --premium-khaki-dark: #746644;
+  --premium-border: #e8e2d4;
+  --premium-soft: #f0ede4;
+}
+
+html, body,
+.iphone-frame,
+.app {
+  background: var(--premium-bg) !important;
+  color: var(--premium-ink) !important;
+}
+
+.iphone-frame {
+  border-color: var(--premium-border) !important;
+  box-shadow: 0 0 50px rgba(75, 65, 42, 0.08) !important;
+}
+
+/* Neutralize the old neon-green text palette on every Mini App page. */
+body .app h1,
+body .app h2,
+body .app h3,
+body .app h4,
+body .app h5,
+body .app h6,
+body .app p,
+body .app span,
+body .app div,
+body .app a,
+body .app b,
+body .app strong,
+body .app small,
+body .app label,
+body .app button {
+  color: var(--premium-ink) !important;
+  text-shadow: none !important;
+}
+
+body .app .label,
+body .app .detail-label,
+body .app .info-title,
+body .app .section-title,
+body .app .pay-label,
+body .app .page-sub,
+body .app .userid,
+body .app .activity-meta,
+body .app .home-withdraw-min,
+body .app .home-fund-label,
+body .app .home-fund-currency {
+  color: var(--premium-muted) !important;
+  opacity: 1 !important;
+}
+
+body .app .page-title,
+body .app .section-title-big,
+body .app .username,
+body .app .balance,
+body .app .value,
+body .app .detail-value,
+body .app .info-value,
+body .app .activity-amount,
+body .app .home-fund-value {
+  color: var(--premium-ink) !important;
+  text-shadow: none !important;
+  filter: none !important;
+}
+
+body .app .icon,
+body .app svg,
+body .app .page-title .icon,
+body .app .section-title-big .icon,
+body .app .avatar .icon {
+  stroke: var(--premium-khaki) !important;
+  filter: none !important;
+}
+
+body .app .glass,
+body .app [class*="card"] {
+  background: var(--premium-surface) !important;
+  border-color: var(--premium-border) !important;
+  box-shadow: 0 8px 24px rgba(65, 57, 39, 0.06) !important;
+}
+
+body .app .glass::before {
+  display: none !important;
+}
+
+body .app .balance-card {
+  background: linear-gradient(145deg, #fffefa, #f1eee5) !important;
+}
+
+body .app .avatar,
+body .app .activity-icon,
+body .app .linked-icon,
+body .app .home-fund-icon,
+body .app .profile-stat-icon,
+body .app .task-icon {
+  background: var(--premium-soft) !important;
+  border-color: var(--premium-border) !important;
+  box-shadow: none !important;
+}
+
+body .app input,
+body .app textarea,
+body .app select {
+  color: var(--premium-ink) !important;
+  background: #fff !important;
+  border-color: var(--premium-border) !important;
+  box-shadow: none !important;
+}
+
+body .app input::placeholder,
+body .app textarea::placeholder {
+  color: #a39b89 !important;
+}
+
+body .app button,
+body .app .modal-method-btn,
+body .app .modal-quick-amounts button,
+body .app .change-btn,
+body .app .modal-close-btn {
+  color: var(--premium-ink) !important;
+  background-color: #fff !important;
+  border-color: var(--premium-border) !important;
+  box-shadow: none !important;
+}
+
+body .app .withdraw-btn,
+body .app .addfund-btn,
+body .app .modal-submit-btn,
+body .app .submit-btn,
+body .app .primary-btn,
+body .app .btn-primary,
+body .app .action-btn.primary {
+  color: #fff !important;
+  background: linear-gradient(135deg, var(--premium-khaki), var(--premium-khaki-dark)) !important;
+  border-color: var(--premium-khaki) !important;
+  box-shadow: 0 8px 18px rgba(116, 102, 68, 0.18) !important;
+}
+
+body .app .withdraw-btn .icon,
+body .app .addfund-btn .icon,
+body .app .modal-submit-btn .icon,
+body .app .submit-btn .icon {
+  stroke: #fff !important;
+}
+
+body .app .modal-method-btn.selected,
+body .app .modal-quick-amounts button.selected {
+  background: #eee9dc !important;
+  border-color: var(--premium-khaki) !important;
+}
+
+body .app .linked-badge {
+  color: #fff !important;
+  background: var(--premium-khaki) !important;
+}
+
+body .app .withdraw-modal {
+  background: rgba(41, 39, 31, 0.34) !important;
+  backdrop-filter: blur(8px) !important;
+}
+
+body .app .withdraw-modal-content,
+body .app .modal-content,
+body .app .modal-card,
+body .app .payment-modal-content {
+  color: var(--premium-ink) !important;
+  background: #fffefa !important;
+  border-color: var(--premium-border) !important;
+  box-shadow: 0 -12px 45px rgba(65, 57, 39, 0.14) !important;
+}
+
+body .app .modal-title {
+  color: var(--premium-khaki-dark) !important;
+  background: none !important;
+  -webkit-text-fill-color: var(--premium-khaki-dark) !important;
+  filter: none !important;
+}
+
+body .app .modal-link-section,
+body .app .modal-balance-mini,
+body .app .modal-success-amount,
+body .app .modal-success-info {
+  background: var(--premium-soft) !important;
+  border-color: var(--premium-border) !important;
+}
+
+body .app .bottom-nav,
+body .app .glass-nav {
+  background: rgba(255, 254, 250, 0.97) !important;
+  border-color: var(--premium-border) !important;
+  box-shadow: 0 -6px 24px rgba(65, 57, 39, 0.08) !important;
+}
+
+body .app .nav-item.active,
+body .app .nav-item.active .nav-label {
+  color: var(--premium-khaki-dark) !important;
+}
+
+body .app .home-withdraw-min {
+  margin-top: 12px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.2px;
+}
+
+body .app .home-fund-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 15px 17px;
+  margin: 0 0 16px;
+  border-radius: 18px;
+}
+
+body .app .home-fund-icon {
+  display: flex;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 13px;
+}
+
+body .app .home-fund-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+body .app .home-fund-label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1.1px;
+}
+
+body .app .home-fund-value {
+  margin-top: 3px;
+  font-size: 20px;
+  font-weight: 850;
+}
+
+body .app .home-fund-currency {
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--premium-soft);
+  font-size: 10px;
+  font-weight: 800;
+}
+
+body .app .withdraw-methods-empty {
+  grid-column: 1 / -1;
+  padding: 18px 14px;
+  color: var(--premium-muted) !important;
+  background: var(--premium-soft);
+  border: 1px dashed var(--premium-border);
+  border-radius: 14px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* Small content rows and page-specific primary actions also use the new palette. */
+body .app .payment-item,
+body .app .activity-item,
+body .app .history-item,
+body .app .admin-item,
+body .app .admin-user-row,
+body .app .referral-row,
+body .app .user-info-box,
+body .app .confirm-details,
+body .app .detail-list,
+body .app .how-it-works,
+body .app .pay-balance-info,
+body .app .tax-warning {
+  color: var(--premium-ink) !important;
+  background: #fff !important;
+  border-color: var(--premium-border) !important;
+  box-shadow: 0 6px 20px rgba(65, 57, 39, 0.05) !important;
+}
+
+body .app .pay-now-btn,
+body .app .task-btn,
+body .app .task-submit-btn,
+body .app .task-open-btn,
+body .app .verify-btn,
+body .app .continue-btn,
+body .app .check-btn,
+body .app .back-home-btn,
+body .app .gift-form .input-row button,
+body .app .quick-amounts button.selected,
+body .app .filter-btn.active,
+body .app .admin-tab.active,
+body .app .btn-save,
+body .app .input-modal-save,
+body .app .confirm-btn-ok,
+body .app .confirm-ok-btn {
+  color: #fff !important;
+  background: linear-gradient(135deg, var(--premium-khaki), var(--premium-khaki-dark)) !important;
+  border-color: var(--premium-khaki) !important;
+  box-shadow: 0 7px 16px rgba(116, 102, 68, 0.15) !important;
+}
+
+body .app .payment-item,
+body .app .activity-item,
+body .app .history-item {
+  border-radius: 14px;
+}
+
+body .app .payment-item > *,
+body .app .activity-item > *,
+body .app .history-item > * {
+  color: var(--premium-ink) !important;
+}
+
+body .app .withdraw-btn span,
+body .app .addfund-btn span,
+body .app .modal-submit-btn span,
+body .app .submit-btn span,
+body .app .pay-now-btn span,
+body .app .task-btn span,
+body .app .task-submit-btn span,
+body .app .task-open-btn span,
+body .app .verify-btn span,
+body .app .continue-btn span,
+body .app .check-btn span,
+body .app .back-home-btn span {
+  color: #fff !important;
+}
