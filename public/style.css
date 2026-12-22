@@ -1908,7 +1908,9 @@ input[type="number"] {
 
 html, body,
 .iphone-frame,
-.app {
+.app,
+.admin-app,
+.verify-app {
   background: var(--premium-bg) !important;
   color: var(--premium-ink) !important;
 }
@@ -1922,70 +1924,70 @@ body {
   box-shadow: 0 0 70px rgba(255,255,255,.035), inset 0 0 60px rgba(255,255,255,.018) !important;
 }
 
-body .app h1,
-body .app h2,
-body .app h3,
-body .app h4,
-body .app h5,
-body .app h6,
-body .app p,
-body .app span,
-body .app div,
-body .app a,
-body .app b,
-body .app strong,
-body .app small,
-body .app label,
-body .app button {
+body :is(.app, .admin-app, .verify-app) h1,
+body :is(.app, .admin-app, .verify-app) h2,
+body :is(.app, .admin-app, .verify-app) h3,
+body :is(.app, .admin-app, .verify-app) h4,
+body :is(.app, .admin-app, .verify-app) h5,
+body :is(.app, .admin-app, .verify-app) h6,
+body :is(.app, .admin-app, .verify-app) p,
+body :is(.app, .admin-app, .verify-app) span,
+body :is(.app, .admin-app, .verify-app) div,
+body :is(.app, .admin-app, .verify-app) a,
+body :is(.app, .admin-app, .verify-app) b,
+body :is(.app, .admin-app, .verify-app) strong,
+body :is(.app, .admin-app, .verify-app) small,
+body :is(.app, .admin-app, .verify-app) label,
+body :is(.app, .admin-app, .verify-app) button {
   color: var(--premium-ink) !important;
   text-shadow: none !important;
 }
 
-body .app .label,
-body .app .detail-label,
-body .app .info-title,
-body .app .section-title,
-body .app .pay-label,
-body .app .page-sub,
-body .app .userid,
-body .app .activity-meta,
-body .app .home-withdraw-min,
-body .app .home-fund-label,
-body .app .home-fund-currency,
-body .app .profile-stat-label {
+body :is(.app, .admin-app, .verify-app) .label,
+body :is(.app, .admin-app, .verify-app) .detail-label,
+body :is(.app, .admin-app, .verify-app) .info-title,
+body :is(.app, .admin-app, .verify-app) .section-title,
+body :is(.app, .admin-app, .verify-app) .pay-label,
+body :is(.app, .admin-app, .verify-app) .page-sub,
+body :is(.app, .admin-app, .verify-app) .userid,
+body :is(.app, .admin-app, .verify-app) .activity-meta,
+body :is(.app, .admin-app, .verify-app) .home-withdraw-min,
+body :is(.app, .admin-app, .verify-app) .home-fund-label,
+body :is(.app, .admin-app, .verify-app) .home-fund-currency,
+body :is(.app, .admin-app, .verify-app) .profile-stat-label {
   color: var(--premium-muted) !important;
   opacity: 1 !important;
 }
 
-body .app .page-title,
-body .app .section-title-big,
-body .app .username,
-body .app .balance,
-body .app .value,
-body .app .detail-value,
-body .app .info-value,
-body .app .activity-amount,
-body .app .home-fund-value,
-body .app .profile-name,
-body .app .profile-stat-value {
+body :is(.app, .admin-app, .verify-app) .page-title,
+body :is(.app, .admin-app, .verify-app) .section-title-big,
+body :is(.app, .admin-app, .verify-app) .username,
+body :is(.app, .admin-app, .verify-app) .balance,
+body :is(.app, .admin-app, .verify-app) .value,
+body :is(.app, .admin-app, .verify-app) .detail-value,
+body :is(.app, .admin-app, .verify-app) .info-value,
+body :is(.app, .admin-app, .verify-app) .activity-amount,
+body :is(.app, .admin-app, .verify-app) .home-fund-value,
+body :is(.app, .admin-app, .verify-app) .profile-name,
+body :is(.app, .admin-app, .verify-app) .profile-stat-value {
   color: #fff !important;
   text-shadow: 0 0 16px rgba(255,255,255,.12) !important;
   filter: none !important;
 }
 
-body .app .icon,
-body .app svg,
-body .app .page-title .icon,
-body .app .section-title-big .icon,
-body .app .avatar .icon,
-body .app .profile-avatar .icon {
+body :is(.app, .admin-app, .verify-app) .icon,
+body :is(.app, .admin-app, .verify-app) svg,
+body :is(.app, .admin-app, .verify-app) .page-title .icon,
+body :is(.app, .admin-app, .verify-app) .section-title-big .icon,
+body :is(.app, .admin-app, .verify-app) .avatar .icon,
+body :is(.app, .admin-app, .verify-app) .profile-avatar .icon {
   stroke: rgba(255,255,255,.92) !important;
   filter: drop-shadow(0 0 7px rgba(255,255,255,.18)) !important;
 }
 
 /* Luminous, layered glass surfaces. */
-body .app .glass,
-body .app [class*="card"] {
+body :is(.app, .admin-app, .verify-app) .glass,
+body :is(.app, .admin-app, .verify-app) [class*="card"] {
   background: linear-gradient(145deg, rgba(27,27,27,.92), rgba(9,9,9,.92)) !important;
   border: 1px solid rgba(255,255,255,.14) !important;
   box-shadow: 0 14px 38px rgba(0,0,0,.62), 0 0 22px rgba(255,255,255,.045), inset 0 1px 0 rgba(255,255,255,.12) !important;
@@ -1993,161 +1995,161 @@ body .app [class*="card"] {
   -webkit-backdrop-filter: blur(22px) saturate(135%) !important;
 }
 
-body .app .glass::before {
+body :is(.app, .admin-app, .verify-app) .glass::before {
   display: block !important;
   background: linear-gradient(110deg, transparent 18%, rgba(255,255,255,.055) 48%, transparent 72%) !important;
   animation-duration: 8s !important;
 }
 
-body .app .glass:active,
-body .app [class*="card"]:active {
+body :is(.app, .admin-app, .verify-app) .glass:active,
+body :is(.app, .admin-app, .verify-app) [class*="card"]:active {
   border-color: rgba(255,255,255,.28) !important;
 }
 
-body .app .balance-card {
+body :is(.app, .admin-app, .verify-app) .balance-card {
   background: linear-gradient(145deg, rgba(32,32,32,.96), rgba(8,8,8,.96)) !important;
   border-color: rgba(255,255,255,.22) !important;
   box-shadow: 0 18px 45px rgba(0,0,0,.65), 0 0 30px rgba(255,255,255,.075), inset 0 1px 0 rgba(255,255,255,.18) !important;
 }
 
-body .app .avatar,
-body .app .activity-icon,
-body .app .linked-icon,
-body .app .home-fund-icon,
-body .app .profile-stat-icon,
-body .app .task-icon,
-body .app .menu-icon {
+body :is(.app, .admin-app, .verify-app) .avatar,
+body :is(.app, .admin-app, .verify-app) .activity-icon,
+body :is(.app, .admin-app, .verify-app) .linked-icon,
+body :is(.app, .admin-app, .verify-app) .home-fund-icon,
+body :is(.app, .admin-app, .verify-app) .profile-stat-icon,
+body :is(.app, .admin-app, .verify-app) .task-icon,
+body :is(.app, .admin-app, .verify-app) .menu-icon {
   background: linear-gradient(145deg, rgba(255,255,255,.10), rgba(255,255,255,.025)) !important;
   border-color: rgba(255,255,255,.16) !important;
   box-shadow: inset 0 1px 0 rgba(255,255,255,.10), 0 0 16px rgba(255,255,255,.04) !important;
 }
 
-body .app input,
-body .app textarea,
-body .app select {
+body :is(.app, .admin-app, .verify-app) input,
+body :is(.app, .admin-app, .verify-app) textarea,
+body :is(.app, .admin-app, .verify-app) select {
   color: #fff !important;
   background: rgba(255,255,255,.045) !important;
   border-color: rgba(255,255,255,.17) !important;
   box-shadow: inset 0 1px 8px rgba(0,0,0,.35) !important;
 }
 
-body .app input::placeholder,
-body .app textarea::placeholder {
+body :is(.app, .admin-app, .verify-app) input::placeholder,
+body :is(.app, .admin-app, .verify-app) textarea::placeholder {
   color: #888 !important;
 }
 
-body .app button,
-body .app .modal-method-btn,
-body .app .modal-quick-amounts button,
-body .app .change-btn,
-body .app .modal-close-btn {
+body :is(.app, .admin-app, .verify-app) button,
+body :is(.app, .admin-app, .verify-app) .modal-method-btn,
+body :is(.app, .admin-app, .verify-app) .modal-quick-amounts button,
+body :is(.app, .admin-app, .verify-app) .change-btn,
+body :is(.app, .admin-app, .verify-app) .modal-close-btn {
   color: #f7f7f7 !important;
   background: linear-gradient(145deg, rgba(255,255,255,.075), rgba(255,255,255,.025)) !important;
   border-color: rgba(255,255,255,.17) !important;
   box-shadow: inset 0 1px 0 rgba(255,255,255,.08) !important;
 }
 
-body .app .withdraw-btn,
-body .app .addfund-btn,
-body .app .modal-submit-btn,
-body .app .submit-btn,
-body .app .primary-btn,
-body .app .btn-primary,
-body .app .action-btn.primary,
-body .app .pay-now-btn,
-body .app .task-btn,
-body .app .task-submit-btn,
-body .app .task-open-btn,
-body .app .verify-btn,
-body .app .continue-btn,
-body .app .check-btn,
-body .app .back-home-btn,
-body .app .gift-form .input-row button,
-body .app .quick-amounts button.selected,
-body .app .filter-btn.active,
-body .app .admin-tab.active,
-body .app .btn-save,
-body .app .input-modal-save,
-body .app .confirm-btn-ok,
-body .app .confirm-ok-btn {
+body :is(.app, .admin-app, .verify-app) .withdraw-btn,
+body :is(.app, .admin-app, .verify-app) .addfund-btn,
+body :is(.app, .admin-app, .verify-app) .modal-submit-btn,
+body :is(.app, .admin-app, .verify-app) .submit-btn,
+body :is(.app, .admin-app, .verify-app) .primary-btn,
+body :is(.app, .admin-app, .verify-app) .btn-primary,
+body :is(.app, .admin-app, .verify-app) .action-btn.primary,
+body :is(.app, .admin-app, .verify-app) .pay-now-btn,
+body :is(.app, .admin-app, .verify-app) .task-btn,
+body :is(.app, .admin-app, .verify-app) .task-submit-btn,
+body :is(.app, .admin-app, .verify-app) .task-open-btn,
+body :is(.app, .admin-app, .verify-app) .verify-btn,
+body :is(.app, .admin-app, .verify-app) .continue-btn,
+body :is(.app, .admin-app, .verify-app) .check-btn,
+body :is(.app, .admin-app, .verify-app) .back-home-btn,
+body :is(.app, .admin-app, .verify-app) .gift-form .input-row button,
+body :is(.app, .admin-app, .verify-app) .quick-amounts button.selected,
+body :is(.app, .admin-app, .verify-app) .filter-btn.active,
+body :is(.app, .admin-app, .verify-app) .admin-tab.active,
+body :is(.app, .admin-app, .verify-app) .btn-save,
+body :is(.app, .admin-app, .verify-app) .input-modal-save,
+body :is(.app, .admin-app, .verify-app) .confirm-btn-ok,
+body :is(.app, .admin-app, .verify-app) .confirm-ok-btn {
   color: #080808 !important;
   background: linear-gradient(135deg, #fff, #d8d8d8) !important;
   border: 1px solid rgba(255,255,255,.86) !important;
   box-shadow: 0 7px 24px rgba(255,255,255,.16), inset 0 1px 0 #fff !important;
 }
 
-body .app .withdraw-btn span,
-body .app .addfund-btn span,
-body .app .modal-submit-btn span,
-body .app .submit-btn span,
-body .app .pay-now-btn span,
-body .app .task-btn span,
-body .app .task-submit-btn span,
-body .app .task-open-btn span,
-body .app .verify-btn span,
-body .app .continue-btn span,
-body .app .check-btn span,
-body .app .back-home-btn span,
-body .app .gift-form .input-row button span {
+body :is(.app, .admin-app, .verify-app) .withdraw-btn span,
+body :is(.app, .admin-app, .verify-app) .addfund-btn span,
+body :is(.app, .admin-app, .verify-app) .modal-submit-btn span,
+body :is(.app, .admin-app, .verify-app) .submit-btn span,
+body :is(.app, .admin-app, .verify-app) .pay-now-btn span,
+body :is(.app, .admin-app, .verify-app) .task-btn span,
+body :is(.app, .admin-app, .verify-app) .task-submit-btn span,
+body :is(.app, .admin-app, .verify-app) .task-open-btn span,
+body :is(.app, .admin-app, .verify-app) .verify-btn span,
+body :is(.app, .admin-app, .verify-app) .continue-btn span,
+body :is(.app, .admin-app, .verify-app) .check-btn span,
+body :is(.app, .admin-app, .verify-app) .back-home-btn span,
+body :is(.app, .admin-app, .verify-app) .gift-form .input-row button span {
   color: #080808 !important;
 }
 
-body .app .withdraw-btn .icon,
-body .app .addfund-btn .icon,
-body .app .modal-submit-btn .icon,
-body .app .submit-btn .icon,
-body .app .pay-now-btn .icon,
-body .app .task-btn .icon {
+body :is(.app, .admin-app, .verify-app) .withdraw-btn .icon,
+body :is(.app, .admin-app, .verify-app) .addfund-btn .icon,
+body :is(.app, .admin-app, .verify-app) .modal-submit-btn .icon,
+body :is(.app, .admin-app, .verify-app) .submit-btn .icon,
+body :is(.app, .admin-app, .verify-app) .pay-now-btn .icon,
+body :is(.app, .admin-app, .verify-app) .task-btn .icon {
   stroke: #080808 !important;
   filter: none !important;
 }
 
-body .app .modal-method-btn.selected,
-body .app .modal-quick-amounts button.selected {
+body :is(.app, .admin-app, .verify-app) .modal-method-btn.selected,
+body :is(.app, .admin-app, .verify-app) .modal-quick-amounts button.selected {
   background: rgba(255,255,255,.14) !important;
   border-color: rgba(255,255,255,.60) !important;
   box-shadow: 0 0 20px rgba(255,255,255,.10), inset 0 1px 0 rgba(255,255,255,.14) !important;
 }
 
-body .app .linked-badge {
+body :is(.app, .admin-app, .verify-app) .linked-badge {
   color: #080808 !important;
   background: linear-gradient(135deg,#fff,#d8d8d8) !important;
 }
 
-body .app .withdraw-modal {
+body :is(.app, .admin-app, .verify-app) .withdraw-modal {
   background: rgba(0,0,0,.78) !important;
   backdrop-filter: blur(12px) !important;
 }
 
-body .app .withdraw-modal-content,
-body .app .modal-content,
-body .app .modal-card,
-body .app .payment-modal-content,
-body .app .detail-sheet-content {
+body :is(.app, .admin-app, .verify-app) .withdraw-modal-content,
+body :is(.app, .admin-app, .verify-app) .modal-content,
+body :is(.app, .admin-app, .verify-app) .modal-card,
+body :is(.app, .admin-app, .verify-app) .payment-modal-content,
+body :is(.app, .admin-app, .verify-app) .detail-sheet-content {
   color: var(--premium-ink) !important;
   background: linear-gradient(155deg, #171717, #070707) !important;
   border-color: rgba(255,255,255,.17) !important;
   box-shadow: 0 -12px 48px rgba(0,0,0,.8), 0 0 24px rgba(255,255,255,.055) !important;
 }
 
-body .app .modal-title {
+body :is(.app, .admin-app, .verify-app) .modal-title {
   color: #fff !important;
   background: none !important;
   -webkit-text-fill-color: #fff !important;
   filter: drop-shadow(0 0 12px rgba(255,255,255,.20)) !important;
 }
 
-body .app .modal-link-section,
-body .app .modal-balance-mini,
-body .app .modal-success-amount,
-body .app .modal-success-info,
-body .app .detail-list {
+body :is(.app, .admin-app, .verify-app) .modal-link-section,
+body :is(.app, .admin-app, .verify-app) .modal-balance-mini,
+body :is(.app, .admin-app, .verify-app) .modal-success-amount,
+body :is(.app, .admin-app, .verify-app) .modal-success-info,
+body :is(.app, .admin-app, .verify-app) .detail-list {
   background: rgba(255,255,255,.045) !important;
   border-color: rgba(255,255,255,.12) !important;
 }
 
-body .app .bottom-nav,
-body .app .glass-nav {
+body :is(.app, .admin-app, .verify-app) .bottom-nav,
+body :is(.app, .admin-app, .verify-app) .glass-nav {
   background: rgba(9,9,9,.92) !important;
   border-color: rgba(255,255,255,.15) !important;
   box-shadow: 0 -8px 28px rgba(0,0,0,.62), 0 0 20px rgba(255,255,255,.035) !important;
@@ -2155,49 +2157,49 @@ body .app .glass-nav {
   -webkit-backdrop-filter: blur(24px) saturate(140%) !important;
 }
 
-body .app .nav-item.active,
-body .app .nav-item.active .nav-label {
+body :is(.app, .admin-app, .verify-app) .nav-item.active,
+body :is(.app, .admin-app, .verify-app) .nav-item.active .nav-label {
   color: #fff !important;
   text-shadow: 0 0 12px rgba(255,255,255,.18) !important;
 }
 
-body .app .activity-item,
-body .app .payment-item,
-body .app .history-item,
-body .app .admin-item,
-body .app .admin-user-row,
-body .app .referral-row,
-body .app .user-info-box,
-body .app .confirm-details,
-body .app .how-it-works,
-body .app .pay-balance-info,
-body .app .tax-warning {
+body :is(.app, .admin-app, .verify-app) .activity-item,
+body :is(.app, .admin-app, .verify-app) .payment-item,
+body :is(.app, .admin-app, .verify-app) .history-item,
+body :is(.app, .admin-app, .verify-app) .admin-item,
+body :is(.app, .admin-app, .verify-app) .admin-user-row,
+body :is(.app, .admin-app, .verify-app) .referral-row,
+body :is(.app, .admin-app, .verify-app) .user-info-box,
+body :is(.app, .admin-app, .verify-app) .confirm-details,
+body :is(.app, .admin-app, .verify-app) .how-it-works,
+body :is(.app, .admin-app, .verify-app) .pay-balance-info,
+body :is(.app, .admin-app, .verify-app) .tax-warning {
   color: var(--premium-ink) !important;
   background: linear-gradient(145deg, rgba(26,26,26,.84), rgba(10,10,10,.86)) !important;
   border-color: rgba(255,255,255,.11) !important;
   box-shadow: inset 0 1px 0 rgba(255,255,255,.055), 0 8px 24px rgba(0,0,0,.35) !important;
 }
 
-body .app .payment-item,
-body .app .activity-item,
-body .app .history-item {
+body :is(.app, .admin-app, .verify-app) .payment-item,
+body :is(.app, .admin-app, .verify-app) .activity-item,
+body :is(.app, .admin-app, .verify-app) .history-item {
   border-radius: 14px;
 }
 
-body .app .payment-item > *,
-body .app .activity-item > *,
-body .app .history-item > * {
+body :is(.app, .admin-app, .verify-app) .payment-item > *,
+body :is(.app, .admin-app, .verify-app) .activity-item > *,
+body :is(.app, .admin-app, .verify-app) .history-item > * {
   color: var(--premium-ink) !important;
 }
 
-body .app .home-withdraw-min {
+body :is(.app, .admin-app, .verify-app) .home-withdraw-min {
   margin-top: 12px;
   font-size: 11px;
   font-weight: 650;
   letter-spacing: .2px;
 }
 
-body .app .home-fund-card {
+body :is(.app, .admin-app, .verify-app) .home-fund-card {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -2206,7 +2208,7 @@ body .app .home-fund-card {
   border-radius: 18px;
 }
 
-body .app .home-fund-icon {
+body :is(.app, .admin-app, .verify-app) .home-fund-icon {
   display: flex;
   width: 42px;
   height: 42px;
@@ -2216,10 +2218,10 @@ body .app .home-fund-icon {
   border-radius: 13px;
 }
 
-body .app .home-fund-copy { flex: 1; min-width: 0; }
-body .app .home-fund-label { font-size: 10px; font-weight: 800; letter-spacing: 1.1px; }
-body .app .home-fund-value { margin-top: 3px; font-size: 20px; font-weight: 850; }
-body .app .home-fund-currency {
+body :is(.app, .admin-app, .verify-app) .home-fund-copy { flex: 1; min-width: 0; }
+body :is(.app, .admin-app, .verify-app) .home-fund-label { font-size: 10px; font-weight: 800; letter-spacing: 1.1px; }
+body :is(.app, .admin-app, .verify-app) .home-fund-value { margin-top: 3px; font-size: 20px; font-weight: 850; }
+body :is(.app, .admin-app, .verify-app) .home-fund-currency {
   padding: 5px 8px;
   border-radius: 8px;
   background: rgba(255,255,255,.07);
@@ -2227,7 +2229,7 @@ body .app .home-fund-currency {
   font-weight: 800;
 }
 
-body .app .withdraw-methods-empty {
+body :is(.app, .admin-app, .verify-app) .withdraw-methods-empty {
   grid-column: 1 / -1;
   padding: 18px 14px;
   color: var(--premium-muted) !important;
@@ -2240,7 +2242,7 @@ body .app .withdraw-methods-empty {
 }
 
 /* Give the profile identity its own polished glass-panel treatment. */
-body .app .profile-card {
+body :is(.app, .admin-app, .verify-app) .profile-card {
   padding: 26px 22px 22px !important;
   margin-bottom: 16px !important;
   border-radius: 24px !important;
@@ -2249,34 +2251,34 @@ body .app .profile-card {
   box-shadow: 0 20px 54px rgba(0,0,0,.72), 0 0 34px rgba(255,255,255,.085), inset 0 1px 0 rgba(255,255,255,.18) !important;
 }
 
-body .app .profile-avatar {
+body :is(.app, .admin-app, .verify-app) .profile-avatar {
   border: 2px solid rgba(255,255,255,.84) !important;
   background: linear-gradient(145deg, #242424, #090909) !important;
   box-shadow: 0 0 20px rgba(255,255,255,.25), 0 0 46px rgba(255,255,255,.09), inset 0 0 18px rgba(255,255,255,.08) !important;
 }
 
-body .app .profile-avatar::after {
+body :is(.app, .admin-app, .verify-app) .profile-avatar::after {
   background: #fff !important;
   border-color: #090909 !important;
   box-shadow: 0 0 10px rgba(255,255,255,.9) !important;
 }
 
-body .app .profile-id,
-body .app .profile-username {
+body :is(.app, .admin-app, .verify-app) .profile-id,
+body :is(.app, .admin-app, .verify-app) .profile-username {
   color: #e9e9e9 !important;
   background: rgba(255,255,255,.06) !important;
   border-color: rgba(255,255,255,.17) !important;
 }
 
-body .app .profile-stat-card {
+body :is(.app, .admin-app, .verify-app) .profile-stat-card {
   background: linear-gradient(145deg, rgba(25,25,25,.95), rgba(8,8,8,.96)) !important;
   border-color: rgba(255,255,255,.13) !important;
   box-shadow: 0 12px 28px rgba(0,0,0,.48), inset 0 1px 0 rgba(255,255,255,.08) !important;
 }
 
-body .app .referral-card,
-body .app .payment-card,
-body .app .details-card {
+body :is(.app, .admin-app, .verify-app) .referral-card,
+body :is(.app, .admin-app, .verify-app) .payment-card,
+body :is(.app, .admin-app, .verify-app) .details-card {
   background: linear-gradient(145deg, rgba(23,23,23,.94), rgba(8,8,8,.95)) !important;
   border: 1px solid rgba(255,255,255,.14) !important;
   box-shadow: 0 14px 32px rgba(0,0,0,.5), 0 0 18px rgba(255,255,255,.035), inset 0 1px 0 rgba(255,255,255,.09) !important;
@@ -2284,7 +2286,7 @@ body .app .details-card {
 
 /* Replace the former bright green Telegram chrome with black. */
 
-body .app .payment-methods-empty {
+body :is(.app, .admin-app, .verify-app) .payment-methods-empty {
   padding: 14px 12px;
   color: var(--premium-muted) !important;
   background: rgba(255,255,255,.035);
@@ -2292,4 +2294,100 @@ body .app .payment-methods-empty {
   border-radius: 13px;
   text-align: center;
   font-size: 12px;
+}
+
+
+body .admin-app .topbar {
+  background: rgba(5,5,5,.90) !important;
+  border-bottom-color: rgba(255,255,255,.14) !important;
+  box-shadow: 0 8px 24px rgba(0,0,0,.38), 0 1px 0 rgba(255,255,255,.035) !important;
+  backdrop-filter: blur(22px) saturate(140%) !important;
+}
+
+body .admin-app .admin-menu-btn,
+body .admin-app .toggle-row,
+body .admin-app .limits-card,
+body .admin-app .admin-item,
+body .admin-app .admin-user-row,
+body .admin-app .admin-tabs,
+body .admin-app .admin-tab {
+  background: linear-gradient(145deg, rgba(25,25,25,.94), rgba(8,8,8,.95)) !important;
+  border-color: rgba(255,255,255,.14) !important;
+  box-shadow: 0 10px 28px rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.08) !important;
+}
+
+body .admin-app .admin-menu-btn .menu-icon,
+body .admin-app .topbar-back,
+body .admin-app .topbar-refresh,
+body .admin-app .admin-user-avatar {
+  color: #fff !important;
+  background: rgba(255,255,255,.07) !important;
+  border-color: rgba(255,255,255,.17) !important;
+}
+
+body .admin-app .admin-tabs .admin-tab.active {
+  color: #080808 !important;
+  background: linear-gradient(135deg,#fff,#d8d8d8) !important;
+}
+
+body .admin-app .admin-menu-btn .icon,
+body .admin-app .topbar .icon,
+body .admin-app .admin-item .icon {
+  stroke: #fff !important;
+}
+
+body :is(.app, .admin-app, .verify-app) .payment-methods-empty {
+  padding: 14px 12px;
+  color: var(--premium-muted) !important;
+  background: rgba(255,255,255,.035);
+  border: 1px dashed rgba(255,255,255,.15);
+  border-radius: 13px;
+  text-align: center;
+  font-size: 12px;
+}
+
+body :is(.app, .admin-app, .verify-app) .gift-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 74px;
+  height: 74px;
+  margin: 0 auto 14px;
+  color: #fff !important;
+  background: linear-gradient(145deg, rgba(255,255,255,.12), rgba(255,255,255,.025)) !important;
+  border: 1px solid rgba(255,255,255,.22);
+  border-radius: 22px;
+  box-shadow: 0 0 30px rgba(255,255,255,.10), inset 0 1px 0 rgba(255,255,255,.16);
+}
+
+body :is(.app, .admin-app, .verify-app) .gift-icon svg {
+  width: 34px;
+  height: 34px;
+  stroke: #fff !important;
+}
+
+body :is(.app, .admin-app, .verify-app) .nav-item > svg {
+  width: 19px;
+  height: 19px;
+  margin-bottom: 3px;
+  stroke: rgba(255,255,255,.76) !important;
+}
+
+body :is(.app, .admin-app, .verify-app) .nav-item.active > svg {
+  stroke: #fff !important;
+  filter: drop-shadow(0 0 8px rgba(255,255,255,.38)) !important;
+}
+
+body .admin-app .toggle-btn.on {
+  color: #050505 !important;
+  background: linear-gradient(135deg, #fff, #d9d9d9) !important;
+  border-color: rgba(255,255,255,.92) !important;
+  box-shadow: 0 0 18px rgba(255,255,255,.14) !important;
+}
+
+body .admin-app .toggle-btn.off {
+  color: #b4b4b4 !important;
+  background: rgba(255,255,255,.035) !important;
+  border-color: rgba(255,255,255,.10) !important;
+  box-shadow: none !important;
 }

@@ -4,9 +4,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>Redeem Gift Code - Cash Dominos</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=obsidian-glass-4">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="miniapp.js"></script>
+<script src="https://unpkg.com/lucide@latest/dist/umd/lucide.js"></script>
 </head>
 <body>
 <div class="app">
@@ -16,7 +17,7 @@
   </header>
 
   <div class="gift-hero">
-    <div class="gift-icon">🎁</div>
+    <div class="gift-icon"><i data-lucide="gift"></i></div>
     <h2>Redeem Gift Code</h2>
     <p>Enter your code below to get instant cashback in your account</p>
   </div>
@@ -37,11 +38,11 @@
     <div class="step"><span>3</span> Cash is instantly added to your account withdraw anytime!</div>
   </div>
 
-  <nav class="bottom-nav">
-    <a href="/miniapp" class="nav-item">🏠<span>HOME</span></a>
-    <a href="/miniapp/task" class="nav-item">📋<span>TASK</span></a>
-    <a href="/miniapp/gift" class="nav-item active">🎁<span>GIFT</span></a>
-    <a href="/miniapp/profile" class="nav-item">👤<span>PROFILE</span></a>
+  <nav class="bottom-nav glass-nav">
+    <a href="/miniapp" class="nav-item"><i data-lucide="house"></i><span>HOME</span></a>
+    <a href="/miniapp/task" class="nav-item"><i data-lucide="list-checks"></i><span>TASK</span></a>
+    <a href="/miniapp/gift" class="nav-item active"><i data-lucide="gift"></i><span>GIFT</span></a>
+    <a href="/miniapp/profile" class="nav-item"><i data-lucide="circle-user-round"></i><span>PROFILE</span></a>
   </nav>
 
 </div>
@@ -49,6 +50,15 @@
 // 🎁 GIFT CODE REDEEM (Mini App API: POST /miniapp/api/gift/redeem)
 const tg = window.Telegram?.WebApp;
 const userId = tg?.initDataUnsafe?.user?.id;
+
+if (tg) {
+  tg.ready();
+  tg.expand();
+  tg.setHeaderColor('#050505');
+  tg.setBackgroundColor('#050505');
+}
+
+if (window.lucide?.createIcons) window.lucide.createIcons();
 
 async function claimGift() {
   const input = document.getElementById('giftCode');
@@ -77,7 +87,7 @@ async function claimGift() {
     });
     const data = await res.json();
     if (data.success) {
-      msg.textContent = '🎉 Success! ₹' + (parseFloat(data.amount) || 0).toFixed(2) + ' added to your balance.';
+      msg.textContent = 'Success! ₹' + (parseFloat(data.amount) || 0).toFixed(2) + ' added to your balance.';
       msg.classList.add('success');
       input.value = '';
       if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');

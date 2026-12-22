@@ -4163,7 +4163,9 @@ async function buildWithdrawMenu() {
   var buttons = [];
   var gateways = await Gateway.find({ isActive: true }).sort({ createdAt: 1 }).lean();
   for (var i = 0; i < gateways.length; i++) buttons.push([{ text: gateways[i].name.toUpperCase(), callback_data: "wd_gw_" + gateways[i].name, style: "primary" }]);
-  var autoUpis = await AutoUpi.find({ status: "active" }).sort({ order: 1, createdAt: 1 }).lean();
+  var autoUpis = (await getConfig("auto_upi_enabled", true)) !== false
+    ? await AutoUpi.find({ status: "active" }).sort({ order: 1, createdAt: 1 }).lean()
+    : [];
   for (var j = 0; j < autoUpis.length; j++) buttons.push([{ text: "⚡ " + autoUpis[j].name + " (Auto UPI)", callback_data: "wd_auto_" + autoUpis[j].gatewayId, style: "primary" }]);
   var autoBanks = await AutoBank.find({ status: "active" }).lean();
   for (var k = 0; k < autoBanks.length; k++) buttons.push([{ text: "🏦 " + autoBanks[k].name + " (Auto Bank)", callback_data: "wd_bank_" + autoBanks[k].gatewayId, style: "primary" }]);
@@ -4335,6 +4337,7 @@ bot.callbackQuery(/^wd_auto_/, async (ctx) => {
   ctx.answerCallbackQuery().catch(() => { });
   var userId = ctx.from.id;
   var gwId = ctx.callbackQuery.data.replace("wd_auto_", "");
+  if ((await getConfig("auto_upi_enabled", true)) === false) return ctx.answerCallbackQuery({ text: "Auto UPI is disabled", show_alert: true }).catch(() => { });
   var gw = await AutoUpi.findOne({ gatewayId: gwId, status: "active" });
   if (!gw) return ctx.answerCallbackQuery({ text: "Not available", show_alert: true }).catch(() => { });
   var user = await getUser(userId);
@@ -4362,6 +4365,7 @@ bot.callbackQuery(/^auto_upi_confirm_/, async (ctx) => {
     var userId = ctx.from.id;
     delete userState[userId];
     var user = await getUser(userId);
+    if ((await getConfig("auto_upi_enabled", true)) === false) return ctx.editMessageText("❌ Auto UPI is disabled", { parse_mode: "HTML" }).catch(() => { });
     var gw = await AutoUpi.findOne({ gatewayId: gwId, status: "active" });
     if (!gw) return ctx.editMessageText("❌ Gateway not available", { parse_mode: "HTML" }).catch(() => { });
     if (user.balance < amount) return ctx.editMessageText("❌ Insufficient balance", { parse_mode: "HTML" }).catch(() => { });
@@ -6168,6 +6172,7 @@ async function buildMiniAppSettings(adminView) {
     auto_upi_min: Number(await getConfig("auto_upi_min", 5)) || 5,
     auto_upi_max: Number(await getConfig("auto_upi_max", 200)) || 200,
     auto_upi_id: (await getConfig("auto_upi_id", "")) || "",
+    auto_upi_enabled: (await getConfig("auto_upi_enabled", true)) !== false,
     add_fund_enabled: await getAddFundEnabled(),
     deposit_enabled: await getAddFundEnabled(),
     withdraw_enabled: (await getConfig("withdraw_enabled", true)) !== false,
@@ -6188,7 +6193,7 @@ async function buildMiniAppSettings(adminView) {
   return settings;
 }
 
-var MINIAPP_SETTING_KEYS = ["min_withdraw", "max_withdraw", "tax_percent", "auto_upi_min", "auto_upi_max", "auto_upi_id", "auto_upi_verify", "add_fund_enabled", "deposit_enabled", "deposit_message", "withdraw_enabled", "bot_active", "bot_status", "quick_pay_enabled", "quick_pay_tax_enabled", "quick_pay_tax_percent", "quick_pay_unlimited", "quick_pay_negative_balance", "support_username", "payout_channel", "verification_enabled", "app_logo", "bot_username", "btn_home", "btn_task", "btn_pay", "btn_profile", "force_join_enabled", "new_user_notif", "show_mode", "miniapp_url"];
+var MINIAPP_SETTING_KEYS = ["min_withdraw", "max_withdraw", "tax_percent", "auto_upi_min", "auto_upi_max", "auto_upi_id", "auto_upi_enabled", "auto_upi_verify", "add_fund_enabled", "deposit_enabled", "deposit_message", "withdraw_enabled", "bot_active", "bot_status", "quick_pay_enabled", "quick_pay_tax_enabled", "quick_pay_tax_percent", "quick_pay_unlimited", "quick_pay_negative_balance", "support_username", "payout_channel", "verification_enabled", "app_logo", "bot_username", "btn_home", "btn_task", "btn_pay", "btn_profile", "force_join_enabled", "new_user_notif", "show_mode", "miniapp_url"];
 var MINIAPP_NUMERIC_SETTING_KEYS = ["min_withdraw", "max_withdraw", "tax_percent", "auto_upi_min", "auto_upi_max", "quick_pay_tax_percent"];
 
 async function computeMiniAppWithdrawTax(amount, ws) {
@@ -6208,6 +6213,133 @@ async function getMiniAppWithdrawLimits(ws) {
   var minW = ws && Number(ws.minAmount) > 0 ? Number(ws.minAmount) : (Number(await getConfig("min_withdraw", 10)) || 10);
   var maxW = ws && Number(ws.maxAmount) > 0 ? Number(ws.maxAmount) : (Number(await getConfig("max_withdraw", 10000)) || 10000);
   return { minW: minW, maxW: maxW };
+}
+
+async function getMiniAppWithdrawMethods() {
+  if ((await getConfig("withdraw_enabled", true)) === false) return [];
+  var methods = [];
+  var manualSettings = await WithdrawSettings.find({
+    method: { $in: ["upi", "bank", "amazon", "redeem"] },
+    isActive: true
+  }).lean();
+  var manualInfo = {
+    upi: { name: "UPI", icon: "zap", detailsKey: "upi" },
+    bank: { name: "Bank", icon: "landmark", detailsKey: "bank" },
+    amazon: { name: "Amazon Pay", icon: "shopping-bag", detailsKey: "amazon" },
+    redeem: { name: "Redeem Code", icon: "gift", detailsKey: "redeem" }
+  };
+  manualSettings.forEach(function(setting) {
+    var info = manualInfo[setting.method];
+    if (!info) return;
+    methods.push({
+      key: setting.method,
+      kind: "manual",
+      name: info.name,
+      icon: info.icon,
+      detailsKey: info.detailsKey,
+      useGlobalLimits: true,
+      minAmount: Number(setting.minAmount) || 0,
+      maxAmount: Number(setting.maxAmount) || 0
+    });
+  });
+  if ((await getConfig("auto_upi_enabled", true)) !== false) {
+    var autoUpis = await AutoUpi.find({ status: "active" }).sort({ order: 1, createdAt: 1 }).lean();
+    autoUpis.forEach(function(gateway) {
+      methods.push({
+        key: "auto_upi:" + gateway.gatewayId,
+        kind: "auto_upi",
+        gatewayId: gateway.gatewayId,
+        name: gateway.name + " · Auto UPI",
+        icon: "zap",
+        detailsKey: "upi",
+        useGlobalLimits: false,
+        minAmount: Number(gateway.minAmount) || 0,
+        maxAmount: Number(gateway.maxAmount) || 0
+      });
+    });
+  }
+  return methods;
+}
+
+function getMiniAppPaymentDetail(user, detailsKey) {
+  if (detailsKey === "upi") return user.upiId || "Not Set";
+  if (detailsKey === "bank") return (user.bankAccNo && user.bankAccNo !== "Not Set") ? (user.bankAccNo + (user.bankIfsc && user.bankIfsc !== "Not Set" ? " (" + user.bankIfsc + ")" : "")) : "Not Set";
+  if (detailsKey === "wallet") return user.walletNumber || user.walletAccount || "Not Set";
+  if (detailsKey === "amazon") return user.amazonEmail || "Not Set";
+  if (detailsKey === "redeem") return user.redeemCodeAddr || "Not Set";
+  return "Not Set";
+}
+
+async function submitMiniAppAutoUpiWithdrawal(uid, amount, gatewayId) {
+  if ((await getConfig("auto_upi_enabled", true)) === false) return { success: false, error: "Auto UPI withdrawals are currently disabled" };
+  var gateway = await AutoUpi.findOne({ gatewayId: gatewayId, status: "active" }).lean();
+  if (!gateway) return { success: false, error: "Auto UPI gateway is not active" };
+  var user = await User.findOne({ userId: uid });
+  if (!user) return { success: false, error: "User not found" };
+  if (user.isBanned) return { success: false, error: "You are banned from using this bot." };
+  if (!user.upiId || user.upiId === "Not Set") return { success: false, error: "UPI is not linked" };
+  if (Number(gateway.minAmount) > 0 && amount < Number(gateway.minAmount)) return { success: false, error: "Minimum withdrawal is " + RUPEE + gateway.minAmount };
+  if (Number(gateway.maxAmount) > 0 && amount > Number(gateway.maxAmount)) return { success: false, error: "Maximum withdrawal is " + RUPEE + gateway.maxAmount };
+  if (user.balance < amount) return { success: false, error: "Insufficient balance" };
+  var taxAmount = calculateFixedTax(amount, gateway.taxSlabs || []);
+  var payoutAmount = Math.round((amount - taxAmount) * 100) / 100;
+  if (payoutAmount <= 0) return { success: false, error: "Tax must be less than the withdrawal amount" };
+  var oldBalance = user.balance;
+  var debitedUser = await User.findOneAndUpdate(
+    { userId: uid, balance: { $gte: amount } },
+    { $inc: { balance: -amount, withdrawnTotal: amount } },
+    { new: true }
+  ).lean();
+  if (!debitedUser) return { success: false, error: "Insufficient balance" };
+  user = debitedUser;
+  await logBalanceHistory(uid, "Withdrawn via " + gateway.name + " (Auto UPI Mini App)", -amount);
+  var ownerId = null;
+  if (taxAmount > 0) {
+    ownerId = await getConfig("owner_id", MAIN_OWNER_ID);
+    await User.findOneAndUpdate({ userId: ownerId }, { $inc: { balance: taxAmount } });
+    await logBalanceHistory(ownerId, "Auto UPI Tax (" + gateway.name + ")", taxAmount);
+  }
+  var payout;
+  try {
+    payout = await processAutoUpiPayout({ bot: bot, userId: uid, amount: amount, payoutAmount: payoutAmount, gateway: gateway, upiId: user.upiId });
+  } catch (e) {
+    payout = { status: "error", message: e.message };
+  }
+  if (!payout || payout.status !== "success") {
+    await User.findOneAndUpdate({ userId: uid }, { $inc: { balance: amount, withdrawnTotal: -amount } });
+    await logBalanceHistory(uid, "Auto UPI Failed (Refunded)", amount);
+    if (taxAmount > 0 && ownerId) {
+      await User.findOneAndUpdate({ userId: ownerId }, { $inc: { balance: -taxAmount } });
+      await logBalanceHistory(ownerId, "Auto UPI Tax Reversed (" + gateway.name + ")", -taxAmount);
+    }
+    return { success: false, error: (payout && payout.message) || "Auto UPI gateway failed; your balance was refunded" };
+  }
+  user = await User.findOne({ userId: uid }).lean();
+  if (!user) return { success: false, error: "User not found after payout" };
+  var withdrawalId = Math.floor(100000 + Math.random() * 900000).toString();
+  var txnNumber = payout.txnNumber || generateTxnNumber();
+  var approvedCount = await Withdrawal.countDocuments({ userId: uid, status: "Approved" });
+  await Withdrawal.create({
+    withdrawalId: withdrawalId,
+    userId: uid,
+    userWithdrawalCount: approvedCount + 1,
+    amount: amount,
+    method: "AUTO_UPI_" + gateway.name,
+    details: user.upiId,
+    status: "Approved",
+    isGateway: true,
+    gatewayName: gateway.name,
+    gatewayResponse: payout.rawResponse || "",
+    txnNumber: txnNumber,
+    taxAmount: taxAmount,
+    netAmount: payoutAmount,
+    oldBalance: oldBalance,
+    newBalance: user.balance,
+    approvedBy: "Auto UPI",
+    approvedAt: new Date()
+  });
+  await LiveFund.findOneAndUpdate({ key: "main_fund" }, { $inc: { usedFund: amount } }, { upsert: true });
+  return { success: true, withdrawalId: withdrawalId, amount: amount, taxAmount: taxAmount, netAmount: payoutAmount, newBalance: user.balance, status: "Approved", message: "Auto UPI withdrawal completed" };
 }
 
 function getWithdrawDetailsForMethod(user, methodKey) {
@@ -6282,19 +6414,7 @@ app.get("/miniapp/api/config", async (req, res) => {
       btn_pay: await getConfig("btn_pay", "PAY"),
       btn_profile: await getConfig("btn_profile", "PROFILE")
     };
-    if (config.withdrawEnabled) {
-      var enabledWithdrawSettings = await WithdrawSettings.find({
-        method: { $in: ["upi", "bank", "amazon", "redeem"] },
-        isActive: true
-      }).lean();
-      config.withdrawMethods = enabledWithdrawSettings.map(function(method) {
-        return {
-          key: method.method,
-          minAmount: Number(method.minAmount) || 0,
-          maxAmount: Number(method.maxAmount) || 0
-        };
-      });
-    }
+    config.withdrawMethods = await getMiniAppWithdrawMethods();
     var liveFund = await LiveFund.findOne({ key: "main_fund" }).lean();
     if (liveFund && liveFund.isActive) {
       config.botFund = {
@@ -6338,18 +6458,14 @@ app.get("/miniapp/api/payment-methods/:userId", async (req, res) => {
     if (!assertMiniAppOwnership(req, res, uid)) return;
     var user = await User.findOne({ userId: uid }).lean();
     if (!user) return res.json({ success: false, error: "User not found" });
-    var withdrawEnabled = (await getConfig("withdraw_enabled", true)) !== false;
-    var activeSettings = withdrawEnabled ? await WithdrawSettings.find({
-      method: { $in: ["upi", "bank", "amazon", "redeem"] },
-      isActive: true
-    }).lean() : [];
-    var activeMethodKeys = new Set(activeSettings.map(function(setting) { return setting.method; }));
-    var methods = [
-      { key: "upi", name: "UPI", icon: "zap", value: user.upiId || "Not Set" },
-      { key: "bank", name: "Bank", icon: "landmark", value: (user.bankAccNo && user.bankAccNo !== "Not Set") ? (user.bankAccNo + " (" + (user.bankIfsc || "") + ")") : "Not Set" },
-      { key: "amazon", name: "Amazon Pay", icon: "shopping-bag", value: user.amazonEmail || "Not Set" },
-      { key: "redeem", name: "Redeem Code", icon: "gift", value: user.redeemCodeAddr || "Not Set" }
-    ].filter(function(method) { return activeMethodKeys.has(method.key); });
+    var activeMethods = await getMiniAppWithdrawMethods();
+    var methods = activeMethods.map(function(method) {
+      return {
+        name: method.name,
+        icon: method.icon,
+        value: getMiniAppPaymentDetail(user, method.detailsKey)
+      };
+    });
     res.json({ success: true, methods: methods });
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
@@ -6446,14 +6562,20 @@ app.post("/miniapp/api/withdraw", async (req, res) => {
     var body = req.body || {};
     var uid = parseMiniAppUserId(body.userId);
     var amt = parseFloat(body.amount);
-    var methodKey = String(body.method || "").trim().toLowerCase();
+    var rawMethodKey = String(body.method || "").trim();
+    var methodKey = rawMethodKey.toLowerCase();
     if (!uid) return res.json({ success: false, error: "Invalid user" });
     if (!assertMiniAppOwnership(req, res, uid)) return;
+    if (isNaN(amt) || amt <= 0) return res.json({ success: false, error: "Invalid amount" });
+    var withdrawEnabled = await getConfig("withdraw_enabled", true);
+    if (withdrawEnabled === false && !(await isAdmin(uid))) return res.json({ success: false, error: "Withdrawals are currently disabled" });
+    if (methodKey.indexOf("auto_upi:") === 0) {
+      var autoResult = await submitMiniAppAutoUpiWithdrawal(uid, amt, rawMethodKey.substring("auto_upi:".length));
+      return res.json(autoResult);
+    }
     var methodMap = { upi: "upi", bank: "bank", amazon: "amazon", redeem: "redeem" };
     var mappedKey = methodMap[methodKey];
     if (!mappedKey) return res.json({ success: false, error: "Invalid method" });
-    var withdrawEnabled = await getConfig("withdraw_enabled", true);
-    if (withdrawEnabled === false && !(await isAdmin(uid))) return res.json({ success: false, error: "Withdrawals are currently disabled" });
     var user = await User.findOne({ userId: uid });
     if (!user) return res.json({ success: false, error: "User not found" });
     if (user.isBanned) return res.json({ success: false, error: "You are banned from using this bot." });

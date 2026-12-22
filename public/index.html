@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>TASK EARN BOT</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=obsidian-glass-4">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="miniapp.js"></script>
 <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.js"></script>
@@ -998,8 +998,8 @@
       <div class="modal-success-icon">
         <i data-lucide="check"></i>
       </div>
-      <div class="modal-success-title">REQUEST SUBMITTED!</div>
-      <div class="modal-success-sub">
+      <div class="modal-success-title" id="modalSuccessTitle">REQUEST SUBMITTED!</div>
+      <div class="modal-success-sub" id="modalSuccessSub">
         Your withdrawal has been sent to admin.<br>
         Processing within 24 hours.
       </div>
@@ -1016,7 +1016,7 @@
         </div>
         <div class="modal-success-row">
           <span>STATUS</span>
-          <span style="color:#FFA500;">PENDING</span>
+          <span id="modalSuccessStatus">PENDING</span>
         </div>
         <div class="modal-success-row">
           <span>NEW BALANCE</span>
@@ -1400,15 +1400,12 @@ function closeWithdrawModal() {
 function renderModalMethods() {
   const grid = document.getElementById('modalMethodGrid');
 
-  const methodCatalog = {
-    upi: { name: 'UPI', icon: 'zap', details: userSavedDetails.upi },
-    bank: { name: 'Bank', icon: 'landmark', details: userSavedDetails.bank },
-    amazon: { name: 'Amazon Pay', icon: 'shopping-bag', details: userSavedDetails.amazon },
-    redeem: { name: 'Redeem', icon: 'gift', details: userSavedDetails.redeem }
-  };
-  const methods = withdrawMethodList
-    .map(setting => ({ ...methodCatalog[setting.key], key: setting.key, minAmount: Number(setting.minAmount) || 0, maxAmount: Number(setting.maxAmount) || 0 }))
-    .filter(method => method.name);
+  const methods = withdrawMethodList.map(setting => ({
+    ...setting,
+    details: userSavedDetails[setting.detailsKey] || '',
+    minAmount: Number(setting.minAmount) || 0,
+    maxAmount: Number(setting.maxAmount) || 0
+  }));
 
   if (!methods.length) {
     grid.innerHTML = '<div class="withdraw-methods-empty">Withdrawals are currently unavailable.</div>';
@@ -1425,11 +1422,11 @@ function renderModalMethods() {
     const isLinked = !!m.details;
     html += `
       <button class="modal-method-btn ${isLinked ? 'linked' : 'not-linked'}"
-              data-method="${m.key}"
-              onclick="modalSelectMethod('${m.key}')">
+              data-method="${escapeHtml(m.key)}"
+              onclick="modalSelectMethod(this.dataset.method)">
         ${isLinked ? '<span class="linked-badge">LINKED</span>' : ''}
-        <span class="mi"><i data-lucide="${m.icon}"></i></span>
-        <span class="mname">${m.name}</span>
+        <span class="mi"><i data-lucide="${escapeHtml(m.icon || 'credit-card')}"></i></span>
+        <span class="mname">${escapeHtml(m.name)}</span>
       </button>
     `;
   });
@@ -1437,44 +1434,35 @@ function renderModalMethods() {
   grid.innerHTML = html;
   renderIcons();
 
-  // Auto-select first linked (priority: UPI → Bank → Wallet → Redeem)
+  // Select the first linked method, otherwise the first currently enabled option.
   const firstLinked = methods.find(m => m.details);
-  if (firstLinked) {
-    modalSelectMethod(firstLinked.key);
-  } else {
-    modalSelectMethod('upi');
-  }
+  modalSelectMethod((firstLinked || methods[0]).key);
 }
 
 // ============================================================
 // 💳 SELECT METHOD
 // ============================================================
 function modalSelectMethod(methodKey) {
-  selectedMethod = methodKey;
-
-  const methodData = {
-    upi: { label: 'UPI', inputLabel: 'Enter your UPI ID', placeholder: 'yourname@upi' },
-    amazon: { label: 'Amazon Pay', inputLabel: 'Enter your Amazon Pay email', placeholder: 'name@example.com' },
-    bank: { label: 'Bank', inputLabel: 'Enter Bank Account Number', placeholder: 'Enter account number' },
-    wallet: { label: 'Wallet', inputLabel: 'Enter Wallet ID', placeholder: 'Enter wallet ID' },
-    redeem: { label: 'Redeem', inputLabel: 'Enter Redeem Code', placeholder: 'Enter redeem code' }
-  };
-
-  const m = methodData[methodKey];
-  if (!m) return;
-
-  if (!withdrawMethodList.some(method => method.key === methodKey)) return;
-  selectedMethodLabel = m.label;
   const selectedSettings = withdrawMethodList.find(method => method.key === methodKey);
-  document.getElementById('modalMinLabel').textContent = Number(selectedSettings.minAmount) > 0 ? selectedSettings.minAmount : minWithdraw;
-  document.getElementById('modalMaxLabel').textContent = Number(selectedSettings.maxAmount) > 0 ? selectedSettings.maxAmount : maxWithdraw;
+  if (!selectedSettings) return;
+  selectedMethod = methodKey;
+  const fieldConfig = {
+    upi: { inputLabel: 'Enter your UPI ID', placeholder: 'yourname@upi' },
+    bank: { inputLabel: 'Enter Bank Account Number', placeholder: 'Enter account number' },
+    wallet: { inputLabel: 'Enter Wallet ID', placeholder: 'Enter wallet ID' },
+    amazon: { inputLabel: 'Enter your Amazon Pay email', placeholder: 'name@example.com' },
+    redeem: { inputLabel: 'Enter Redeem Code', placeholder: 'Enter redeem code' }
+  };
+  const m = { label: selectedSettings.name, ...(fieldConfig[selectedSettings.detailsKey] || fieldConfig.upi) };
+  selectedMethodLabel = m.label;
+  document.getElementById('modalMinLabel').textContent = selectedSettings.useGlobalLimits === false ? (Number(selectedSettings.minAmount) || 0) : (Number(selectedSettings.minAmount) > 0 ? selectedSettings.minAmount : minWithdraw);
+  document.getElementById('modalMaxLabel').textContent = selectedSettings.useGlobalLimits === false ? (Number(selectedSettings.maxAmount) || 0) : (Number(selectedSettings.maxAmount) > 0 ? selectedSettings.maxAmount : maxWithdraw);
 
   document.querySelectorAll('.modal-method-btn').forEach(b => {
     b.classList.toggle('selected', b.dataset.method === methodKey);
   });
 
-  const isLinked = !!userSavedDetails[methodKey];
-
+  const isLinked = !!userSavedDetails[selectedSettings.detailsKey];
   if (isLinked) {
     document.getElementById('modalLinkSection').classList.remove('active');
   } else {
@@ -1483,7 +1471,6 @@ function modalSelectMethod(methodKey) {
     document.getElementById('modalLinkInput').placeholder = m.placeholder;
     document.getElementById('modalLinkInput').value = '';
   }
-
   haptic('light');
 }
 
@@ -1513,7 +1500,8 @@ async function modalLinkMethodNow(event) {
     redeem: 'redeemCodeAddr'
   };
 
-  const field = fieldMap[selectedMethod];
+  const selectedSettings = withdrawMethodList.find(method => method.key === selectedMethod);
+  const field = selectedSettings ? fieldMap[selectedSettings.detailsKey] : '';
   if (!field) return;
 
   const btn = event?.target?.closest('.modal-link-save') || event?.target;
@@ -1534,7 +1522,7 @@ async function modalLinkMethodNow(event) {
       showToast('Linked successfully!');
       haptic('success');
 
-      userSavedDetails[selectedMethod] = value;
+      userSavedDetails[selectedSettings.detailsKey] = value;
       document.getElementById('modalLinkSection').classList.remove('active');
       renderModalMethods();
       modalSelectMethod(selectedMethod);
@@ -1570,7 +1558,9 @@ function modalSetMax() {
     showToast('No balance available');
     return;
   }
-  const max = Math.min(userBalance, maxWithdraw);
+  const selectedSettings = withdrawMethodList.find(method => method.key === selectedMethod);
+  const methodMax = selectedSettings && selectedSettings.useGlobalLimits === false ? (Number(selectedSettings.maxAmount) > 0 ? Number(selectedSettings.maxAmount) : userBalance) : (selectedSettings && Number(selectedSettings.maxAmount) > 0 ? Number(selectedSettings.maxAmount) : maxWithdraw);
+  const max = Math.min(userBalance, methodMax);
   document.getElementById('modalAmountInput').value = max.toFixed(2);
   document.querySelectorAll('.modal-quick-amounts button').forEach(b => b.classList.remove('selected'));
   haptic('light');
@@ -1597,8 +1587,8 @@ async function modalSubmitWithdraw() {
     haptic('error');
     return;
   }
-  const methodMin = Number(methodSettings.minAmount) > 0 ? Number(methodSettings.minAmount) : minWithdraw;
-  const methodMax = Number(methodSettings.maxAmount) > 0 ? Number(methodSettings.maxAmount) : maxWithdraw;
+  const methodMin = methodSettings.useGlobalLimits === false ? (Number(methodSettings.minAmount) || 0) : (Number(methodSettings.minAmount) > 0 ? Number(methodSettings.minAmount) : minWithdraw);
+  const methodMax = methodSettings.useGlobalLimits === false ? (Number(methodSettings.maxAmount) || 0) : (Number(methodSettings.maxAmount) > 0 ? Number(methodSettings.maxAmount) : maxWithdraw);
 
   if (amount < methodMin) {
     showToast(`Minimum withdrawal is ₹${methodMin}`);
@@ -1624,7 +1614,7 @@ async function modalSubmitWithdraw() {
     return;
   }
 
-  const details = userSavedDetails[selectedMethod];
+  const details = userSavedDetails[methodSettings.detailsKey];
   if (!details) {
     showToast('Please link this method first');
     haptic('error');
@@ -1649,7 +1639,7 @@ async function modalSubmitWithdraw() {
       haptic('success');
       const newBalance = userBalance - amount;
       userBalance = newBalance;
-      showModalSuccess(amount, newBalance);
+      showModalSuccess(amount, newBalance, res.status);
     } else {
       haptic('error');
       showToast(`${res.error || 'Request failed'}`);
@@ -1669,10 +1659,14 @@ async function modalSubmitWithdraw() {
 // ============================================================
 // 🎉 SUCCESS
 // ============================================================
-function showModalSuccess(amount, newBalance) {
+function showModalSuccess(amount, newBalance, status = 'Pending') {
   document.getElementById('withdrawFormView').style.display = 'none';
   document.getElementById('withdrawSuccessView').classList.add('active');
 
+  const completed = String(status).toLowerCase() === 'approved';
+  document.getElementById('modalSuccessTitle').textContent = completed ? 'WITHDRAWAL COMPLETED' : 'REQUEST SUBMITTED!';
+  document.getElementById('modalSuccessSub').innerHTML = completed ? 'Your Auto UPI payout is complete.' : 'Your withdrawal has been sent to admin.<br>Processing within 24 hours.';
+  document.getElementById('modalSuccessStatus').textContent = completed ? 'COMPLETED' : 'PENDING';
   document.getElementById('modalSuccessAmount').textContent = '₹' + amount.toFixed(2);
   document.getElementById('modalSuccessMethod').textContent = selectedMethodLabel;
   document.getElementById('modalSuccessNewBalance').textContent = '₹' + newBalance.toFixed(2);
