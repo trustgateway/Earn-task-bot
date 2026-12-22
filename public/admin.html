@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>Admin Control</title>
-<link rel="stylesheet" href="style.css?v=obsidian-glass-4">
+<link rel="stylesheet" href="style.css?v=telegram-account-manager-1">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="miniapp.js"></script>
 <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.js"></script>
@@ -1110,6 +1110,31 @@ html, body {
   .customize-row input { font-size: 12px; padding: 10px 12px; }
   .btn-save, .btn-reset { padding: 10px 12px; font-size: 10px; }
 }
+.tg-manager-card { padding:15px;margin-bottom:12px; }
+.tg-manager-help { margin:0 0 12px;color:#a0a0a0;font-size:11px;line-height:1.5; }
+.tg-field-label { display:block;margin:10px 0 6px;color:#d7d7d7;font-size:10px;font-weight:800;letter-spacing:.5px; }
+.tg-manager-input { display:block;width:100%;box-sizing:border-box;margin:0 0 10px;padding:12px;border:1px solid rgba(255,255,255,.14);border-radius:11px;background:rgba(0,0,0,.45);color:#f4f4f4;font:inherit;font-size:13px;outline:none; }
+.tg-manager-input:focus { border-color:rgba(255,255,255,.42);box-shadow:0 0 0 3px rgba(255,255,255,.055); }
+.tg-manager-input::placeholder { color:#6e6e6e; }
+.tg-session-input { min-height:96px;resize:vertical; }
+.tg-manager-inline-note { margin:0 0 10px;color:#999;font-size:10px; }
+.tg-manager-button-row { display:flex;gap:8px;align-items:stretch; }
+.tg-primary-button,.tg-secondary-button { display:flex;align-items:center;justify-content:center;gap:7px;min-width:0;flex:1;padding:11px 10px;border:1px solid rgba(255,255,255,.16);border-radius:11px;background:linear-gradient(135deg,#f4f4f4,#cfcfcf);color:#111;font:inherit;font-size:11px;font-weight:850;cursor:pointer; }
+.tg-secondary-button { background:rgba(255,255,255,.075);color:#ededed; }
+.tg-primary-button svg,.tg-secondary-button svg { width:15px;height:15px;stroke:currentColor; }
+.tg-primary-button:disabled,.tg-secondary-button:disabled { opacity:.55;cursor:wait; }
+.tg-auth-step { margin-top:11px;padding:12px;border:1px solid rgba(255,255,255,.11);border-radius:12px;background:rgba(255,255,255,.035); }
+.tg-manager-status { margin-top:11px;padding:10px 11px;border:1px solid rgba(255,255,255,.11);border-radius:10px;background:rgba(0,0,0,.32);color:#c7c7c7;font-size:11px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere; }
+.tg-manager-status.error { color:#ffd1d1;border-color:rgba(255,120,120,.28); }
+.tg-account-row { display:flex;align-items:center;gap:10px;margin:8px 0;padding:11px;border:1px solid rgba(255,255,255,.12);border-radius:13px;background:linear-gradient(120deg,rgba(255,255,255,.07),rgba(255,255,255,.025)); }
+.tg-account-state { display:grid;place-items:center;width:34px;height:34px;flex:0 0 34px;border:1px solid rgba(255,255,255,.14);border-radius:11px;background:rgba(255,255,255,.06); }
+.tg-account-state svg { width:16px;height:16px;stroke:#aaa; }
+.tg-account-state.active svg { stroke:#fff; }
+.tg-account-copy { min-width:0;flex:1; }
+.tg-account-copy strong { display:block;overflow:hidden;color:#f0f0f0;font-size:12px;text-overflow:ellipsis;white-space:nowrap; }
+.tg-account-copy small { display:block;margin-top:4px;color:#999;font-size:10px; }
+.tg-account-remove { display:grid;place-items:center;width:34px;height:34px;flex:0 0 34px;border:1px solid rgba(255,255,255,.13);border-radius:10px;background:rgba(255,255,255,.06);color:#ddd;cursor:pointer; }
+.tg-account-remove svg { width:15px;height:15px; }
 </style>
 </head>
 <body>
@@ -1246,6 +1271,10 @@ html, body {
         <i data-lucide="shield" class="icon"></i>
         <span>Admins</span>
       </button>
+      <button class="admin-tab" id="tgAccountsTab" data-tab="tgaccounts" onclick="switchTab('tgaccounts')" style="display:none;">
+        <i data-lucide="smartphone" class="icon"></i>
+        <span>TG Accounts</span>
+      </button>
     </div>
 
     <!-- ═══════════════════════════════════════════════════════
@@ -1297,6 +1326,12 @@ html, body {
         <button class="admin-menu-btn" onclick="switchTab('toggles')">
           <span class="menu-icon"><i data-lucide="toggle-right" class="icon"></i></span>
           <span class="menu-text">Feature Toggles</span>
+          <span class="menu-arrow"><i data-lucide="chevron-right" class="icon"></i></span>
+        </button>
+
+        <button class="admin-menu-btn" id="tgAccountsDashboardAction" onclick="switchTab('tgaccounts')" style="display:none;">
+          <span class="menu-icon"><i data-lucide="smartphone" class="icon"></i></span>
+          <span class="menu-text">Telegram Account Manager</span>
           <span class="menu-arrow"><i data-lucide="chevron-right" class="icon"></i></span>
         </button>
       </div>
@@ -1676,6 +1711,68 @@ html, body {
       </div>
     </div>
 
+    <!-- OWNER-ONLY TELEGRAM USER ACCOUNT MANAGER -->
+    <div id="tab-tgaccounts" class="tab-content">
+      <div class="glass tg-manager-card">
+        <div class="section-title"><i data-lucide="key-round" class="icon"></i><span>Telegram API Credentials</span></div>
+        <p class="tg-manager-help">Create an API ID and API Hash at my.telegram.org. The API Hash is write-only here and encrypted before it is saved.</p>
+        <label class="tg-field-label" for="tgApiId">API ID</label>
+        <input id="tgApiId" class="tg-manager-input" type="number" inputmode="numeric" min="1000" placeholder="Telegram API ID" autocomplete="off">
+        <label class="tg-field-label" for="tgApiHash">API Hash</label>
+        <input id="tgApiHash" class="tg-manager-input" type="password" placeholder="32-character API Hash" autocomplete="new-password">
+        <div class="tg-manager-inline-note" id="tgApiHashState">API credentials are not configured.</div>
+        <button class="tg-primary-button" type="button" onclick="saveTgApiCredentials()"><i data-lucide="lock-keyhole"></i><span>Save API credentials</span></button>
+      </div>
+
+      <div class="glass tg-manager-card">
+        <div class="section-title"><i data-lucide="phone" class="icon"></i><span>Secure phone login</span></div>
+        <p class="tg-manager-help">A login code will be sent by Telegram. If 2-Step Verification is enabled, enter that password in the next step.</p>
+        <label class="tg-field-label" for="tgPhone">Phone number</label>
+        <input id="tgPhone" class="tg-manager-input" type="tel" inputmode="tel" placeholder="+919876543210" autocomplete="tel">
+        <div class="tg-manager-button-row">
+          <button class="tg-primary-button" type="button" onclick="startTgLogin()"><i data-lucide="send"></i><span>Send login code</span></button>
+          <button class="tg-secondary-button" type="button" onclick="cancelTgLogin()"><i data-lucide="x"></i><span>Cancel</span></button>
+        </div>
+        <div id="tgOtpBox" class="tg-auth-step" hidden>
+          <label class="tg-field-label" for="tgOtp">Telegram login code</label>
+          <input id="tgOtp" class="tg-manager-input" type="text" inputmode="numeric" placeholder="Enter the code" autocomplete="one-time-code">
+          <button class="tg-primary-button" type="button" onclick="submitTgOtp()"><i data-lucide="check"></i><span>Verify code</span></button>
+        </div>
+        <div id="tgPasswordBox" class="tg-auth-step" hidden>
+          <label class="tg-field-label" for="tg2fa">2-Step Verification password</label>
+          <input id="tg2fa" class="tg-manager-input" type="password" placeholder="Telegram 2FA password" autocomplete="current-password">
+          <button class="tg-primary-button" type="button" onclick="submitTg2fa()"><i data-lucide="shield-check"></i><span>Verify password</span></button>
+        </div>
+        <div id="tgEmailAddressBox" class="tg-auth-step" hidden>
+          <label class="tg-field-label" for="tgEmailAddress">Login email address</label>
+          <input id="tgEmailAddress" class="tg-manager-input" type="email" placeholder="name@example.com" autocomplete="email">
+          <button class="tg-primary-button" type="button" onclick="submitTgEmailAddress()"><i data-lucide="mail"></i><span>Submit email</span></button>
+        </div>
+        <div id="tgEmailCodeBox" class="tg-auth-step" hidden>
+          <label class="tg-field-label" for="tgEmailCode">Email verification code</label>
+          <input id="tgEmailCode" class="tg-manager-input" type="text" placeholder="Enter the email code" autocomplete="one-time-code">
+          <button class="tg-primary-button" type="button" onclick="submitTgEmailCode()"><i data-lucide="check"></i><span>Verify email code</span></button>
+        </div>
+        <div id="tgManagerStatus" class="tg-manager-status" role="status" aria-live="polite">Owner-only account management is ready.</div>
+      </div>
+
+      <div class="glass tg-manager-card">
+        <div class="section-title"><i data-lucide="database" class="icon"></i><span>Import saved session</span></div>
+        <p class="tg-manager-help">You can import a StringSession, or activate saved encrypted sessions after the bot restarts.</p>
+        <label class="tg-field-label" for="tgSessionString">StringSession (optional)</label>
+        <textarea id="tgSessionString" class="tg-manager-input tg-session-input" placeholder="Paste a StringSession"></textarea>
+        <div class="tg-manager-button-row">
+          <button class="tg-primary-button" type="button" onclick="importTgSession()"><i data-lucide="log-in"></i><span>Import session</span></button>
+          <button class="tg-secondary-button" type="button" onclick="autoImportTgSessions()"><i data-lucide="zap"></i><span>Activate saved</span></button>
+        </div>
+      </div>
+
+      <div class="glass tg-manager-card">
+        <div class="section-title"><i data-lucide="users-round" class="icon"></i><span>Linked Telegram accounts</span></div>
+        <div id="tgAccountsList" class="tg-account-list"><div class="tg-manager-help">Loading linked accounts…</div></div>
+      </div>
+    </div>
+
   </div>
   <!-- /adminContent -->
 
@@ -1750,6 +1847,7 @@ let isOwner = false;
 let appConfig = {};
 let inputModalCallback = null;
 let confirmModalCallback = null;
+let tgStatusPollToken = 0;
 
 // ============================================================
 // 🎯 ICONS
@@ -1851,6 +1949,207 @@ async function apiCall(endpoint, options = {}) {
   }
 }
 
+async function tgManagerApi(path, method = 'GET', body = null) {
+  const initData = tg?.initData || '';
+  if (!initData) throw new Error('Open Admin Control inside Telegram as the bot owner.');
+  const response = await fetch(path, {
+    method,
+    headers: { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': initData },
+    body: body == null ? undefined : JSON.stringify(body)
+  });
+  let data;
+  try { data = await response.json(); } catch (e) { throw new Error('The account manager returned an invalid response.'); }
+  if (!response.ok || !data.ok) throw new Error(data.error || 'Telegram account manager request failed.');
+  return data;
+}
+
+function setTgManagerStatus(message, isError = false) {
+  const el = document.getElementById('tgManagerStatus');
+  if (!el) return;
+  el.textContent = message;
+  el.classList.toggle('error', !!isError);
+}
+
+function applyTgLoginStatus(login = {}) {
+  const step = login.step || 'idle';
+  document.getElementById('tgOtpBox').hidden = step !== 'waiting_otp';
+  document.getElementById('tgPasswordBox').hidden = step !== 'waiting_2fa';
+  document.getElementById('tgEmailAddressBox').hidden = step !== 'waiting_email_address';
+  document.getElementById('tgEmailCodeBox').hidden = step !== 'waiting_email_code';
+  if (login.message) setTgManagerStatus(login.message, step === 'error');
+  renderIcons();
+}
+
+async function loadTgAccountsState() {
+  const data = await tgManagerApi('/api/tg/state');
+  const apiId = document.getElementById('tgApiId');
+  const apiHashState = document.getElementById('tgApiHashState');
+  if (data.apiConfig) {
+    apiId.value = data.apiConfig.apiId || '';
+    apiHashState.textContent = data.apiConfig.apiHashConfigured
+      ? 'API Hash is saved securely (value is hidden). Leave it empty to keep the saved Hash.'
+      : 'API credentials are not configured.';
+  } else {
+    apiHashState.textContent = 'API credentials are not configured.';
+  }
+
+  const list = document.getElementById('tgAccountsList');
+  if (!Array.isArray(data.accounts) || data.accounts.length === 0) {
+    list.innerHTML = '<div class="tg-manager-help">No linked Telegram accounts yet.</div>';
+  } else {
+    list.innerHTML = data.accounts.map(account => {
+      const title = account.username ? '@' + account.username : (account.firstName || 'Telegram account');
+      const id = /^[a-f0-9]{24}$/i.test(account._id || '') ? account._id : '';
+      return `<div class="tg-account-row">
+        <span class="tg-account-state ${account.active ? 'active' : ''}"><i data-lucide="${account.active ? 'radio' : 'circle'}"></i></span>
+        <span class="tg-account-copy"><strong>${escapeHtml(title)}</strong><small>${escapeHtml(account.phone || 'phone hidden')} · ${account.active ? 'Connected' : 'Saved'}</small></span>
+        ${id ? `<button class="tg-account-remove" type="button" aria-label="Remove ${escapeHtml(title)}" onclick="removeTgAccount('${id}')"><i data-lucide="trash-2"></i></button>` : ''}
+      </div>`;
+    }).join('');
+  }
+  applyTgLoginStatus(data.login || {});
+  renderIcons();
+  return data;
+}
+
+async function initializeTgAccountManager() {
+  const tab = document.getElementById('tgAccountsTab');
+  const dashboardAction = document.getElementById('tgAccountsDashboardAction');
+  if (!isOwner || !tab) return;
+  try {
+    await loadTgAccountsState();
+    tab.style.display = 'flex';
+    if (dashboardAction) dashboardAction.style.display = 'flex';
+    renderIcons();
+  } catch (e) {
+    tab.style.display = 'none';
+    if (dashboardAction) dashboardAction.style.display = 'none';
+    console.warn('Telegram account manager is owner-only:', e.message);
+  }
+}
+
+async function saveTgApiCredentials() {
+  const apiId = Number(document.getElementById('tgApiId').value);
+  const apiHashInput = document.getElementById('tgApiHash');
+  const apiHash = apiHashInput.value.trim();
+  try {
+    const data = await tgManagerApi('/api/tg/api', 'POST', { apiId, apiHash });
+    apiHashInput.value = '';
+    document.getElementById('tgApiHashState').textContent = 'API Hash is saved securely (value is hidden).';
+    setTgManagerStatus(`API credentials saved for API ID ${data.apiConfig.apiId}.`);
+    haptic('success');
+  } catch (e) { setTgManagerStatus(e.message, true); haptic('error'); }
+}
+
+async function pollTgLoginStatus() {
+  const pollToken = ++tgStatusPollToken;
+  for (let i = 0; i < 90; i++) {
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    if (pollToken !== tgStatusPollToken) return;
+    try {
+      const status = await tgManagerApi('/api/tg/login/status');
+      applyTgLoginStatus(status);
+      if (['done', 'error', 'idle'].includes(status.step)) {
+        await loadTgAccountsState();
+        return;
+      }
+    } catch (e) { setTgManagerStatus(e.message, true); return; }
+  }
+  setTgManagerStatus('Login is still pending. You can enter the next step or cancel it.');
+}
+
+async function startTgLogin() {
+  const phone = document.getElementById('tgPhone').value.trim();
+  try {
+    const data = await tgManagerApi('/api/tg/login/start', 'POST', { phone });
+    setTgManagerStatus(data.message || 'Login started.');
+    pollTgLoginStatus();
+  } catch (e) { setTgManagerStatus(e.message, true); haptic('error'); }
+}
+
+async function submitTgOtp() {
+  const input = document.getElementById('tgOtp');
+  try {
+    await tgManagerApi('/api/tg/login/otp', 'POST', { code: input.value.trim() });
+    input.value = '';
+    setTgManagerStatus('Verifying Telegram login code…');
+    pollTgLoginStatus();
+  } catch (e) { setTgManagerStatus(e.message, true); haptic('error'); }
+}
+
+async function submitTg2fa() {
+  const input = document.getElementById('tg2fa');
+  try {
+    await tgManagerApi('/api/tg/login/2fa', 'POST', { password: input.value });
+    input.value = '';
+    setTgManagerStatus('Verifying 2-Step Verification password…');
+    pollTgLoginStatus();
+  } catch (e) { setTgManagerStatus(e.message, true); haptic('error'); }
+}
+
+async function submitTgEmailAddress() {
+  const input = document.getElementById('tgEmailAddress');
+  try {
+    await tgManagerApi('/api/tg/login/email-address', 'POST', { email: input.value.trim() });
+    input.value = '';
+    setTgManagerStatus('Submitting login email…');
+    pollTgLoginStatus();
+  } catch (e) { setTgManagerStatus(e.message, true); haptic('error'); }
+}
+
+async function submitTgEmailCode() {
+  const input = document.getElementById('tgEmailCode');
+  try {
+    await tgManagerApi('/api/tg/login/email-code', 'POST', { code: input.value.trim() });
+    input.value = '';
+    setTgManagerStatus('Verifying email code…');
+    pollTgLoginStatus();
+  } catch (e) { setTgManagerStatus(e.message, true); haptic('error'); }
+}
+
+async function cancelTgLogin() {
+  tgStatusPollToken++;
+  try {
+    await tgManagerApi('/api/tg/login/cancel', 'POST');
+    document.getElementById('tgOtp').value = '';
+    document.getElementById('tg2fa').value = '';
+    document.getElementById('tgEmailAddress').value = '';
+    document.getElementById('tgEmailCode').value = '';
+    await loadTgAccountsState();
+    setTgManagerStatus('Login cancelled.');
+  } catch (e) { setTgManagerStatus(e.message, true); }
+}
+
+async function importTgSession() {
+  const input = document.getElementById('tgSessionString');
+  try {
+    const data = await tgManagerApi('/api/tg/import', 'POST', { session: input.value.trim() });
+    input.value = '';
+    await loadTgAccountsState();
+    setTgManagerStatus(data.message || 'Session imported and connected.');
+    haptic('success');
+  } catch (e) { setTgManagerStatus(e.message, true); haptic('error'); }
+}
+
+async function autoImportTgSessions() {
+  try {
+    const data = await tgManagerApi('/api/tg/auto-import', 'POST');
+    await loadTgAccountsState();
+    const extra = data.failures && data.failures.length ? `\n\nNeeds attention:\n${data.failures.join('\n')}` : '';
+    setTgManagerStatus((data.message || 'Saved sessions checked.') + extra, !!(data.failures && data.failures.length));
+  } catch (e) { setTgManagerStatus(e.message, true); }
+}
+
+async function removeTgAccount(id) {
+  if (!/^[a-f0-9]{24}$/i.test(id) || !window.confirm('Disconnect and permanently remove this saved account?')) return;
+  try {
+    await tgManagerApi('/api/tg/accounts/' + encodeURIComponent(id), 'DELETE');
+    await loadTgAccountsState();
+    setTgManagerStatus('Linked account removed.');
+    haptic('success');
+  } catch (e) { setTgManagerStatus(e.message, true); }
+}
+
 // ============================================================
 // 🏠 GO HOME
 // ============================================================
@@ -1933,6 +2232,7 @@ function switchTab(tab) {
   else if (tab === 'customize') loadCustomize();
   else if (tab === 'settings') loadSettings();
   else if (tab === 'admins') loadAdmins();
+  else if (tab === 'tgaccounts') loadTgAccountsState().catch(e => setTgManagerStatus(e.message, true));
 
   setTimeout(forceScrollEnable, 100);
 }
@@ -1977,6 +2277,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Load initial data
   await loadConfig();
   await loadStats();
+  if (isOwner) await initializeTgAccountManager();
 
   setTimeout(renderIcons, 500);
   setTimeout(renderIcons, 1500);
@@ -2956,6 +3257,16 @@ window.toggleSetting = toggleSetting;
 window.saveCustomize = saveCustomize;
 window.addAdmin = addAdmin;
 window.removeAdmin = removeAdmin;
+window.saveTgApiCredentials = saveTgApiCredentials;
+window.startTgLogin = startTgLogin;
+window.submitTgOtp = submitTgOtp;
+window.submitTg2fa = submitTg2fa;
+window.submitTgEmailAddress = submitTgEmailAddress;
+window.submitTgEmailCode = submitTgEmailCode;
+window.cancelTgLogin = cancelTgLogin;
+window.importTgSession = importTgSession;
+window.autoImportTgSessions = autoImportTgSessions;
+window.removeTgAccount = removeTgAccount;
 window.closeInputModal = closeInputModal;
 window.saveInputModal = saveInputModal;
 window.closeConfirm = closeConfirm;

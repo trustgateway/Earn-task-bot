@@ -5,6 +5,8 @@ const express = require("express");
 const path = require("path");
 const axios = require("axios");
 const crypto = require("crypto");
+const { TelegramClient } = require("teleproto");
+const { StringSession } = require("teleproto/sessions");
 
 const RUPEE = String.fromCharCode(8377);
 const configCache = { data: {}, loaded: false, lastLoad: 0 };
@@ -17,7 +19,7 @@ app.use(express.json({ limit: "10mb" }));
 app.use((req, res, next) => {
   res.header("Access-Control-Allow-Origin", "*");
   res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-  res.header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With");
+  res.header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, X-Telegram-Init-Data");
   if (req.method === "OPTIONS") return res.sendStatus(200);
   next();
 });
@@ -609,6 +611,29 @@ const configSchema = new mongoose.Schema({
   value: { type: mongoose.Schema.Types.Mixed }
 });
 const Config = mongoose.models.Config || mongoose.model("Config", configSchema);
+
+// Owner-only Telegram MTProto account manager data. Sensitive values are
+// encrypted before they are written to MongoDB (see encryptTgSecret below).
+const tgApiConfigSchema = new mongoose.Schema({
+  adminId: { type: Number, required: true, unique: true },
+  apiId: { type: Number, required: true },
+  apiHashEncrypted: { type: String, required: true },
+  updatedAt: { type: Date, default: Date.now }
+});
+const TgApiConfig = mongoose.models.TgApiConfig || mongoose.model("TgApiConfig", tgApiConfigSchema);
+
+const linkedTelegramAccountSchema = new mongoose.Schema({
+  adminId: { type: Number, required: true, index: true },
+  telegramUserId: { type: String, required: true },
+  phone: { type: String, default: "" },
+  username: { type: String, default: "" },
+  firstName: { type: String, default: "" },
+  sessionEncrypted: { type: String, required: true },
+  createdAt: { type: Date, default: Date.now },
+  updatedAt: { type: Date, default: Date.now }
+});
+linkedTelegramAccountSchema.index({ adminId: 1, telegramUserId: 1 }, { unique: true });
+const LinkedTelegramAccount = mongoose.models.LinkedTelegramAccount || mongoose.model("LinkedTelegramAccount", linkedTelegramAccountSchema);
 
 const gatewaySchema = new mongoose.Schema({
   name: { type: String, required: true, unique: true },
@@ -6030,7 +6055,10 @@ app.get("/miniapp/profile", (req, res) => {
   res.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
   res.sendFile(path.join(__dirname, "public", "profile.html"));
 });
-app.get("/miniapp/admin", (req, res) => res.sendFile(path.join(__dirname, "public", "admin.html")));
+app.get("/miniapp/admin", (req, res) => {
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  res.sendFile(path.join(__dirname, "public", "admin.html"));
+});
 app.get("/miniapp/history", (req, res) => res.sendFile(path.join(__dirname, "public", "history.html")));
 
 // ============================================================
@@ -6360,6 +6388,398 @@ function getServerBaseUrl() {
   if (url.indexOf("http") !== 0) url = "https://" + url;
   return url.replace(/\/+$/, "");
 }
+
+// ============================================================
+// 🔐 OWNER-ONLY TELEGRAM ACCOUNT MANAGER
+// ============================================================
+const tgActiveClients = new Map();
+const tgPendingAuth = new Map();
+const tgLoginStatuses = new Map();
+const tgLoginCooldowns = new Map();
+const tgSessionKey = crypto.scryptSync(
+  String(process.env.TG_ACCOUNT_ENCRYPTION_KEY || BOT_TOKEN),
+  `earn-task-bot:tg-account-manager:v1:${MAIN_OWNER_ID}`,
+  32
+);
+
+function encryptTgSecret(value, purpose) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", tgSessionKey, iv);
+  cipher.setAAD(Buffer.from(`tg-account-manager:v1:${MAIN_OWNER_ID}:${purpose}`));
+  const encrypted = Buffer.concat([cipher.update(String(value), "utf8"), cipher.final()]);
+  return ["v1", iv.toString("hex"), cipher.getAuthTag().toString("hex"), encrypted.toString("hex")].join(":");
+}
+
+function decryptTgSecret(payload, purpose) {
+  const parts = String(payload || "").split(":");
+  if (parts.length !== 4 || parts[0] !== "v1" || !/^[a-f0-9]{24}$/i.test(parts[1]) || !/^[a-f0-9]{32}$/i.test(parts[2]) || !/^(?:[a-f0-9]{2})+$/i.test(parts[3])) {
+    throw new Error("Stored Telegram secret is invalid or uses an unsupported encryption version.");
+  }
+  const decipher = crypto.createDecipheriv("aes-256-gcm", tgSessionKey, Buffer.from(parts[1], "hex"));
+  decipher.setAAD(Buffer.from(`tg-account-manager:v1:${MAIN_OWNER_ID}:${purpose}`));
+  decipher.setAuthTag(Buffer.from(parts[2], "hex"));
+  return Buffer.concat([decipher.update(Buffer.from(parts[3], "hex")), decipher.final()]).toString("utf8");
+}
+
+function verifyTgOwnerInitData(initData) {
+  try {
+    if (typeof initData !== "string" || !initData || !BOT_TOKEN) return null;
+    const params = new URLSearchParams(initData);
+    const hash = params.get("hash");
+    if (!hash || !/^[a-f0-9]{64}$/i.test(hash)) return null;
+    params.delete("hash");
+    const authDate = Number(params.get("auth_date"));
+    const now = Math.floor(Date.now() / 1000);
+    if (!Number.isSafeInteger(authDate) || authDate <= 0 || authDate > now + 30 || now - authDate > 86400) return null;
+    const fields = [...params.entries()].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+    const checkString = fields.map(([key, value]) => `${key}=${value}`).join("\n");
+    const secretKey = crypto.createHmac("sha256", "WebAppData").update(BOT_TOKEN).digest();
+    const expected = crypto.createHmac("sha256", secretKey).update(checkString).digest();
+    const received = Buffer.from(hash, "hex");
+    if (received.length !== expected.length || !crypto.timingSafeEqual(received, expected)) return null;
+    const userRaw = params.get("user");
+    if (!userRaw) return null;
+    const user = JSON.parse(userRaw);
+    return user && Number.isSafeInteger(Number(user.id)) ? user : null;
+  } catch (e) { return null; }
+}
+
+function requireTgManagerOwner(req, res, next) {
+  const initData = req.get("x-telegram-init-data") || "";
+  const user = verifyTgOwnerInitData(initData);
+  if (!user || Number(user.id) !== Number(MAIN_OWNER_ID)) {
+    return res.status(401).json({ ok: false, error: "Owner authentication failed. Open this page inside the owner Telegram account." });
+  }
+  req.tgOwner = user;
+  next();
+}
+
+async function getAdminTgApi(adminId = MAIN_OWNER_ID) {
+  const row = await TgApiConfig.findOne({ adminId }).lean();
+  if (!row) return null;
+  return { apiId: row.apiId, apiHash: decryptTgSecret(row.apiHashEncrypted, "api-hash") };
+}
+
+async function saveLinkedTgAccount(me, phone, session) {
+  const telegramUserId = String(me.id);
+  const alreadyLinked = await LinkedTelegramAccount.exists({ adminId: MAIN_OWNER_ID, telegramUserId });
+  if (!alreadyLinked && await LinkedTelegramAccount.countDocuments({ adminId: MAIN_OWNER_ID }) >= 20) {
+    throw new Error("The owner account manager supports up to 20 linked Telegram accounts.");
+  }
+  const record = await LinkedTelegramAccount.findOneAndUpdate(
+    { adminId: MAIN_OWNER_ID, telegramUserId },
+    {
+      $set: {
+        phone: String(phone || me.phone || ""),
+        username: String(me.username || ""),
+        firstName: String(me.firstName || ""),
+        sessionEncrypted: encryptTgSecret(session, `session:${telegramUserId}`),
+        updatedAt: new Date()
+      },
+      $setOnInsert: { createdAt: new Date() }
+    },
+    { new: true, upsert: true, setDefaultsOnInsert: true }
+  );
+  return record;
+}
+
+function maskTgPhone(phone) {
+  const raw = String(phone || "");
+  const digits = raw.replace(/\D/g, "");
+  if (!digits) return "phone hidden";
+  return `${raw.startsWith("+") ? "+" : ""}••••••${digits.slice(-4)}`;
+}
+
+function setTgLoginStatus(step, message) {
+  tgLoginStatuses.set(String(MAIN_OWNER_ID), { step, message: String(message || "").slice(0, 240), updatedAt: new Date().toISOString() });
+}
+
+async function disconnectTgClient(client) {
+  if (!client) return;
+  try { await client.disconnect(); } catch (e) { }
+}
+
+async function cancelTgLogin() {
+  const key = String(MAIN_OWNER_ID);
+  const auth = tgPendingAuth.get(key);
+  if (!auth) return false;
+  tgPendingAuth.delete(key);
+  try { if (auth.rejectCode) auth.rejectCode(new Error("CANCELLED")); } catch (e) { }
+  try { if (auth.rejectPassword) auth.rejectPassword(new Error("CANCELLED")); } catch (e) { }
+  try { if (auth.rejectEmailAddress) auth.rejectEmailAddress(new Error("CANCELLED")); } catch (e) { }
+  try { if (auth.rejectEmailVerification) auth.rejectEmailVerification(new Error("CANCELLED")); } catch (e) { }
+  await disconnectTgClient(auth.client);
+  setTgLoginStatus("idle", "Login cancelled.");
+  return true;
+}
+
+app.get("/api/tg/state", requireTgManagerOwner, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    const [apiRow, rows] = await Promise.all([
+      TgApiConfig.findOne({ adminId: MAIN_OWNER_ID }).lean(),
+LinkedTelegramAccount.find({ adminId: MAIN_OWNER_ID }).sort({ createdAt: -1 }).limit(20).lean()
+    ]);
+    const status = tgLoginStatuses.get(String(MAIN_OWNER_ID)) || { step: "idle", message: "Ready." };
+    res.json({
+      ok: true,
+      apiConfig: apiRow ? { apiId: apiRow.apiId, apiHashConfigured: !!apiRow.apiHashEncrypted } : null,
+      login: status,
+      accounts: rows.map(row => ({
+        _id: String(row._id),
+        username: row.username,
+        firstName: row.firstName,
+        phone: maskTgPhone(row.phone),
+        active: tgActiveClients.has(String(row._id)),
+        createdAt: row.createdAt
+      }))
+    });
+  } catch (e) {
+    console.error("TG account state error:", e.message);
+    res.status(500).json({ ok: false, error: "Could not load Telegram account manager state." });
+  }
+});
+
+app.post("/api/tg/api", requireTgManagerOwner, async (req, res) => {
+  try {
+    const apiId = Number(req.body && req.body.apiId);
+    const apiHash = String(req.body && req.body.apiHash || "").trim();
+    if (!Number.isSafeInteger(apiId) || apiId < 1000 || apiId > 2147483647) {
+      return res.status(400).json({ ok: false, error: "Enter a valid Telegram API ID." });
+    }
+    if (apiHash && !/^[a-f0-9]{32}$/i.test(apiHash)) {
+      return res.status(400).json({ ok: false, error: "Telegram API Hash must be 32 hexadecimal characters." });
+    }
+    const current = await TgApiConfig.findOne({ adminId: MAIN_OWNER_ID }).lean();
+    if (!apiHash && !current) return res.status(400).json({ ok: false, error: "Enter your Telegram API Hash." });
+    if (tgPendingAuth.has(String(MAIN_OWNER_ID))) return res.status(409).json({ ok: false, error: "Cancel the current login before changing API credentials." });
+    const update = { apiId, updatedAt: new Date() };
+    if (apiHash) update.apiHashEncrypted = encryptTgSecret(apiHash, "api-hash");
+    await TgApiConfig.findOneAndUpdate(
+      { adminId: MAIN_OWNER_ID },
+      { $set: update },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+    res.json({ ok: true, apiConfig: { apiId, apiHashConfigured: true } });
+  } catch (e) {
+    console.error("TG API config save error:", e.message);
+    res.status(500).json({ ok: false, error: "Could not save Telegram API credentials." });
+  }
+});
+
+app.get("/api/tg/login/status", requireTgManagerOwner, (req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.json({ ok: true, ...(tgLoginStatuses.get(String(MAIN_OWNER_ID)) || { step: "idle", message: "Ready." }) });
+});
+
+app.post("/api/tg/login/start", requireTgManagerOwner, async (req, res) => {
+  const ownerKey = String(MAIN_OWNER_ID);
+  const phone = String(req.body && req.body.phone || "").trim();
+  if (!/^\+[1-9]\d{6,14}$/.test(phone)) return res.status(400).json({ ok: false, error: "Enter a phone number in international format, such as +919876543210." });
+  if (tgPendingAuth.has(ownerKey)) return res.status(409).json({ ok: false, error: "A login is already in progress. Continue it or cancel it first." });
+  const lastStart = tgLoginCooldowns.get(ownerKey) || 0;
+  if (Date.now() - lastStart < 30000) return res.status(429).json({ ok: false, error: "Please wait 30 seconds before requesting another login code." });
+
+  let apiConfig;
+  try { apiConfig = await getAdminTgApi(); }
+  catch (e) { return res.status(500).json({ ok: false, error: "Saved API credentials could not be decrypted. Check TG_ACCOUNT_ENCRYPTION_KEY." }); }
+  if (!apiConfig) return res.status(400).json({ ok: false, error: "Save your Telegram API ID and Hash first." });
+
+  const client = new TelegramClient(new StringSession(""), apiConfig.apiId, apiConfig.apiHash, { connectionRetries: 5 });
+  const auth = { client, phone, resolveCode: null, rejectCode: null, resolvePassword: null, rejectPassword: null, resolveEmailAddress: null, rejectEmailAddress: null, resolveEmailVerification: null, rejectEmailVerification: null, codeAttempts: 0, passwordAttempts: 0, emailAttempts: 0 };
+  tgPendingAuth.set(ownerKey, auth);
+  tgLoginCooldowns.set(ownerKey, Date.now());
+  setTgLoginStatus("starting_login", "Requesting a Telegram login code…");
+
+  (async () => {
+    try {
+      await client.start({
+        phoneNumber: async () => phone,
+        phoneCode: async () => {
+          setTgLoginStatus("waiting_otp", "Telegram sent a login code. Enter it below.");
+          return new Promise((resolve, reject) => { auth.resolveCode = resolve; auth.rejectCode = reject; });
+        },
+        password: async () => {
+          setTgLoginStatus("waiting_2fa", "This account requires its Telegram 2-Step Verification password.");
+          return new Promise((resolve, reject) => { auth.resolvePassword = resolve; auth.rejectPassword = reject; });
+        },
+        emailAddress: async () => {
+          setTgLoginStatus("waiting_email_address", "Telegram requires an email address to continue login.");
+          return new Promise((resolve, reject) => { auth.resolveEmailAddress = resolve; auth.rejectEmailAddress = reject; });
+        },
+        emailVerification: async () => {
+          setTgLoginStatus("waiting_email_code", "Enter the verification code sent to your email.");
+          return new Promise((resolve, reject) => { auth.resolveEmailVerification = resolve; auth.rejectEmailVerification = reject; });
+        },
+        onError: async err => {
+          const message = String(err && (err.errorMessage || err.message) || "Telegram login failed");
+          setTgLoginStatus("starting_login", `Telegram connection: ${message}`);
+          return true;
+        }
+      });
+      const me = await client.getMe();
+      if (!me || !me.id) throw new Error("Telegram did not return an authorized account.");
+      const record = await saveLinkedTgAccount(me, phone, client.session.save());
+      const accountKey = String(record._id);
+      const previous = tgActiveClients.get(accountKey);
+      if (previous && previous !== client) await disconnectTgClient(previous);
+      tgActiveClients.set(accountKey, client);
+      tgPendingAuth.delete(ownerKey);
+      setTgLoginStatus("done", `Connected: ${me.username ? "@" + me.username : (me.firstName || "Telegram account")}`);
+    } catch (err) {
+      if (tgPendingAuth.get(ownerKey) === auth) tgPendingAuth.delete(ownerKey);
+      await disconnectTgClient(client);
+      const cancelled = err && err.message === "CANCELLED";
+      if (!cancelled) {
+        const message = String(err && (err.errorMessage || err.message) || "Telegram login failed").slice(0, 200);
+        console.error("TG login error:", message);
+        setTgLoginStatus("error", message);
+      }
+    }
+  })();
+  res.json({ ok: true, message: "Login started. Check Telegram for the login code." });
+});
+
+app.post("/api/tg/login/otp", requireTgManagerOwner, async (req, res) => {
+  const auth = tgPendingAuth.get(String(MAIN_OWNER_ID));
+  const code = String(req.body && req.body.code || "").replace(/\s+/g, "");
+  if (!auth || !auth.resolveCode) return res.status(400).json({ ok: false, error: "There is no waiting Telegram code request." });
+  if (!/^[A-Za-z0-9-]{3,16}$/.test(code)) return res.status(400).json({ ok: false, error: "Enter the login code exactly as Telegram sent it." });
+  if (++auth.codeAttempts > 5) {
+    await cancelTgLogin();
+    return res.status(429).json({ ok: false, error: "Too many code attempts. Start the login again." });
+  }
+  const resolve = auth.resolveCode;
+  auth.resolveCode = null;
+  auth.rejectCode = null;
+  resolve(code);
+  setTgLoginStatus("verifying_otp", "Verifying login code…");
+  res.json({ ok: true });
+});
+
+app.post("/api/tg/login/2fa", requireTgManagerOwner, async (req, res) => {
+  const auth = tgPendingAuth.get(String(MAIN_OWNER_ID));
+  const password = String(req.body && req.body.password || "");
+  if (!auth || !auth.resolvePassword) return res.status(400).json({ ok: false, error: "There is no waiting 2-Step Verification request." });
+  if (!password || password.length > 256) return res.status(400).json({ ok: false, error: "Enter your Telegram 2-Step Verification password." });
+  if (++auth.passwordAttempts > 5) {
+    await cancelTgLogin();
+    return res.status(429).json({ ok: false, error: "Too many password attempts. Start the login again." });
+  }
+  const resolve = auth.resolvePassword;
+  auth.resolvePassword = null;
+  auth.rejectPassword = null;
+  resolve(password);
+  setTgLoginStatus("verifying_2fa", "Verifying 2-Step Verification…");
+  res.json({ ok: true });
+});
+
+app.post("/api/tg/login/email-address", requireTgManagerOwner, (req, res) => {
+  const auth = tgPendingAuth.get(String(MAIN_OWNER_ID));
+  const email = String(req.body && req.body.email || "").trim();
+  if (!auth || !auth.resolveEmailAddress) return res.status(400).json({ ok: false, error: "There is no waiting email-address request." });
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ ok: false, error: "Enter a valid email address." });
+  const resolve = auth.resolveEmailAddress;
+  auth.resolveEmailAddress = null;
+  auth.rejectEmailAddress = null;
+  resolve(email);
+  setTgLoginStatus("verifying_email", "Submitting email address…");
+  res.json({ ok: true });
+});
+
+app.post("/api/tg/login/email-code", requireTgManagerOwner, async (req, res) => {
+  const auth = tgPendingAuth.get(String(MAIN_OWNER_ID));
+  const code = String(req.body && req.body.code || "").replace(/\s+/g, "");
+  if (!auth || !auth.resolveEmailVerification) return res.status(400).json({ ok: false, error: "There is no waiting email verification request." });
+  if (!/^[A-Za-z0-9-]{3,16}$/.test(code)) return res.status(400).json({ ok: false, error: "Enter the email verification code." });
+  if (++auth.emailAttempts > 5) {
+    await cancelTgLogin();
+    return res.status(429).json({ ok: false, error: "Too many email-code attempts. Start the login again." });
+  }
+  const resolve = auth.resolveEmailVerification;
+  auth.resolveEmailVerification = null;
+  auth.rejectEmailVerification = null;
+  resolve(code);
+  setTgLoginStatus("verifying_email", "Verifying email code…");
+  res.json({ ok: true });
+});
+
+app.post("/api/tg/login/cancel", requireTgManagerOwner, async (req, res) => {
+  await cancelTgLogin();
+  res.json({ ok: true });
+});
+
+app.post("/api/tg/import", requireTgManagerOwner, async (req, res) => {
+  const session = String(req.body && req.body.session || "").trim();
+  if (!session || session.length > 10000) return res.status(400).json({ ok: false, error: "Paste a valid StringSession (maximum 10,000 characters)." });
+  let apiConfig;
+  try { apiConfig = await getAdminTgApi(); }
+  catch (e) { return res.status(500).json({ ok: false, error: "Saved API credentials could not be decrypted. Check TG_ACCOUNT_ENCRYPTION_KEY." }); }
+  if (!apiConfig) return res.status(400).json({ ok: false, error: "Save your Telegram API ID and Hash first." });
+
+  const client = new TelegramClient(new StringSession(session), apiConfig.apiId, apiConfig.apiHash, { connectionRetries: 5 });
+  try {
+    await client.connect();
+    if (!await client.isUserAuthorized()) throw new Error("This StringSession is not authorized or has expired.");
+    const me = await client.getMe();
+    if (!me || !me.id) throw new Error("Telegram did not return an authorized account.");
+    const record = await saveLinkedTgAccount(me, me.phone || "", client.session.save());
+    const accountKey = String(record._id);
+    const previous = tgActiveClients.get(accountKey);
+    if (previous && previous !== client) await disconnectTgClient(previous);
+    tgActiveClients.set(accountKey, client);
+    res.json({ ok: true, message: `Imported and connected ${me.username ? "@" + me.username : (me.firstName || "Telegram account")}.` });
+  } catch (e) {
+    await disconnectTgClient(client);
+    res.status(400).json({ ok: false, error: String(e && e.message || "Could not import this session.").slice(0, 220) });
+  }
+});
+
+app.post("/api/tg/auto-import", requireTgManagerOwner, async (req, res) => {
+  try {
+    const apiConfig = await getAdminTgApi();
+    if (!apiConfig) return res.status(400).json({ ok: false, error: "Save your Telegram API ID and Hash first." });
+    const rows = await LinkedTelegramAccount.find({ adminId: MAIN_OWNER_ID }).sort({ createdAt: -1 }).limit(20).lean();
+    let connected = 0;
+    const failures = [];
+    for (const row of rows) {
+      const accountKey = String(row._id);
+      if (tgActiveClients.has(accountKey)) continue;
+      let client;
+      try {
+        const session = decryptTgSecret(row.sessionEncrypted, `session:${row.telegramUserId}`);
+        client = new TelegramClient(new StringSession(session), apiConfig.apiId, apiConfig.apiHash, { connectionRetries: 3 });
+        await client.connect();
+        if (!await client.isUserAuthorized()) throw new Error("Session expired; sign in again.");
+        tgActiveClients.set(accountKey, client);
+        connected++;
+      } catch (e) {
+        await disconnectTgClient(client);
+        failures.push(`${row.username ? "@" + row.username : row.firstName || "Account"}: ${String(e && e.message || "Failed").slice(0, 100)}`);
+      }
+    }
+    res.json({ ok: true, connected, failures, message: connected ? `Activated ${connected} saved account${connected === 1 ? "" : "s"}.` : "No saved accounts needed activation." });
+  } catch (e) {
+    console.error("TG auto-import error:", e.message);
+    res.status(500).json({ ok: false, error: "Could not activate saved Telegram sessions." });
+  }
+});
+
+app.delete("/api/tg/accounts/:id", requireTgManagerOwner, async (req, res) => {
+  const id = String(req.params.id || "");
+  if (!/^[a-f0-9]{24}$/i.test(id)) return res.status(400).json({ ok: false, error: "Invalid account ID." });
+  try {
+    const client = tgActiveClients.get(id);
+    if (client) await disconnectTgClient(client);
+    tgActiveClients.delete(id);
+    const result = await LinkedTelegramAccount.deleteOne({ _id: id, adminId: MAIN_OWNER_ID });
+    if (!result.deletedCount) return res.status(404).json({ ok: false, error: "Linked account was not found." });
+    res.json({ ok: true });
+  } catch (e) {
+    console.error("TG account removal error:", e.message);
+    res.status(500).json({ ok: false, error: "Could not remove the linked account." });
+  }
+});
 
 // ============================================================
 // 📱 MINI APP APIs — USER
@@ -7305,6 +7725,8 @@ mongoose.connect(MONGO_URI).then(async function() {
     await Channel.collection.createIndex({ channelId: 1 }, { unique: true });
     await AutoUpi.collection.createIndex({ gatewayId: 1 }, { unique: true });
     await AutoBank.collection.createIndex({ gatewayId: 1 }, { unique: true });
+    await TgApiConfig.collection.createIndex({ adminId: 1 }, { unique: true });
+    await LinkedTelegramAccount.collection.createIndex({ adminId: 1, telegramUserId: 1 }, { unique: true });
     console.log("MongoDB indexes created!");
   } catch (e) { console.log("Index creation:", e.message); }
   await preloadAllConfigs();

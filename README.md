@@ -49,6 +49,7 @@ npm start              # or: npm run dev
 | `PORT` | optional | Server port (default `3000`) |
 | `MINIAPP_URL` | optional* | Public HTTPS base URL of this server, e.g. `https://your-bot.onrender.com` |
 | `MINIAPP_STRICT_AUTH` | optional | `true` = require verified Telegram session on all Mini App APIs |
+| `TG_ACCOUNT_ENCRYPTION_KEY` | optional | Stable secret used to encrypt owner-linked Telegram API hashes and user sessions in MongoDB. If omitted, a key is derived from `BOT_TOKEN`; set it once and keep it stable. |
 
 \* The Mini App button only appears when a public **HTTPS** URL is known. On Render,
 `RENDER_EXTERNAL_URL` is used automatically. You can also set the `miniapp_url` config
@@ -67,6 +68,11 @@ Mini App page URLs: `/miniapp` (home), `/miniapp/task`, `/miniapp/pay`, `/miniap
 `/miniapp/profile`, `/miniapp/history`, `/miniapp/addfund`, `/miniapp/verify`, `/miniapp/admin`.
 Health check: `/health`.
 
+The owner-only **Telegram Account Manager** is inside the Admin Mini App under **TG Accounts**.
+Create API ID/Hash at `my.telegram.org`, save them there, then use phone + Telegram code
+(and 2-Step Verification password if prompted) or import a StringSession. Linked sessions
+are encrypted in MongoDB and can be activated after a server restart from that tab.
+
 ## Security notes (v3.0.0)
 
 - **Telegram initData verification** — every Mini App page now sends the signed
@@ -82,6 +88,7 @@ Health check: `/health`.
   (its Mini App APIs were ported into `bot.js`). Unused duplicate frontend files
   (`admin.js`, `verify.js`, `app.js`, `verify.css`) were also removed.
 - Gateway URLs (which may contain API keys) are only returned to verified admins.
+- **Telegram Account Manager** — available only to the signed-in `ADMIN_ID` owner in the Admin Mini App. Every account-manager API verifies fresh Telegram `initData`; API hashes and StringSessions are encrypted with AES-256-GCM before MongoDB storage. Set a stable `TG_ACCOUNT_ENCRYPTION_KEY` (recommended) before saving credentials; if omitted, the key is derived from `BOT_TOKEN`. Never share a Telegram login code, 2-Step Verification password, or StringSession.
 
 ## Project structure
 
