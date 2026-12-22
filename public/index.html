@@ -832,6 +832,16 @@
         <i data-lucide="arrow-up-circle"></i>
         <span>WITHDRAW NOW</span>
       </button>
+      <div class="home-withdraw-min" id="homeWithdrawMin">Minimum withdrawal: ₹10</div>
+    </div>
+
+    <div class="home-fund-card glass" id="homeFundCard" style="display:none;">
+      <div class="home-fund-icon"><i data-lucide="landmark"></i></div>
+      <div class="home-fund-copy">
+        <div class="home-fund-label">BOT FUND · RUNNING</div>
+        <div class="home-fund-value" id="homeBotFund">₹0.00</div>
+      </div>
+      <span class="home-fund-currency">INR</span>
     </div>
 
     <!-- 🔗 LINKED ACCOUNT -->
@@ -1032,8 +1042,8 @@ const tg = window.Telegram?.WebApp;
 if (tg) {
   tg.ready();
   tg.expand();
-  tg.setHeaderColor('#000000');
-  tg.setBackgroundColor('#000000');
+  tg.setHeaderColor('#f7f6f1');
+  tg.setBackgroundColor('#f7f6f1');
   try {
     if (tg.enableVerticalSwipes) tg.enableVerticalSwipes();
   } catch (e) {}
@@ -1048,11 +1058,18 @@ let selectedMethod = null;
 let selectedMethodLabel = '';
 let userSavedDetails = {};
 let appConfig = {};
+let withdrawMethodList = [];
 let addFundEnabled = true;
 
 // ============================================================
 // 🎯 RENDER LUCIDE ICONS
 // ============================================================
+function formatINR(amount) {
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency', currency: 'INR', minimumFractionDigits: 2
+  }).format(Number(amount) || 0);
+}
+
 function renderIcons() {
   if (window.lucide && typeof window.lucide.createIcons === 'function') {
     try {
@@ -1143,8 +1160,18 @@ async function loadConfig() {
   if (res.success && res.config) {
     appConfig = res.config;
 
-    if (appConfig.minWithdraw) minWithdraw = parseFloat(appConfig.minWithdraw);
-    if (appConfig.maxWithdraw) maxWithdraw = parseFloat(appConfig.maxWithdraw);
+    if (appConfig.minWithdraw != null) minWithdraw = parseFloat(appConfig.minWithdraw) || 0;
+    if (appConfig.maxWithdraw != null) maxWithdraw = parseFloat(appConfig.maxWithdraw) || 0;
+    withdrawMethodList = Array.isArray(appConfig.withdrawMethods) ? appConfig.withdrawMethods : [];
+    const minLabel = document.getElementById('homeWithdrawMin');
+    if (minLabel) minLabel.textContent = `Minimum withdrawal: ₹${minWithdraw.toFixed(2)}`;
+    const fundCard = document.getElementById('homeFundCard');
+    if (appConfig.botFund && Number.isFinite(Number(appConfig.botFund.running))) {
+      document.getElementById('homeBotFund').textContent = formatINR(appConfig.botFund.running);
+      fundCard.style.display = 'flex';
+    } else if (fundCard) {
+      fundCard.style.display = 'none';
+    }
 
     // Nav labels
     if (appConfig.btn_home) document.getElementById('nav-home').textContent = appConfig.btn_home;
@@ -1199,23 +1226,21 @@ async function loadUser() {
   document.getElementById('balance').textContent = '₹' + userBalance.toFixed(2);
   document.getElementById('modalBalance').textContent = '₹' + userBalance.toFixed(2);
 
-  // Linked status
+  // Show every linked destination on Home, not just the first one.
   const linkedStatus = document.getElementById('linkedStatus');
-  if (user.walletNumber && user.walletNumber !== '') {
-    linkedStatus.textContent = 'Wallet: ' + user.walletNumber;
-  } else if (user.walletAccount && user.walletAccount !== 'Not Set') {
-    linkedStatus.textContent = 'Wallet: ' + user.walletAccount;
-  } else if (user.upiId && user.upiId !== 'Not Set') {
-    linkedStatus.textContent = 'UPI: ' + user.upiId;
-  } else if (user.bankAccNo && user.bankAccNo !== 'Not Set') {
-    linkedStatus.textContent = 'Bank: ' + user.bankAccNo;
-  } else {
-    linkedStatus.textContent = 'Not Linked';
-  }
+  const linkedMethodNames = [
+    { name: 'UPI', value: user.upiId },
+    { name: 'Bank', value: user.bankAccNo },
+    { name: 'Wallet', value: user.walletNumber || user.walletAccount },
+    { name: 'Amazon Pay', value: user.amazonEmail },
+    { name: 'Redeem', value: user.redeemCodeAddr }
+  ].filter(method => method.value && method.value !== 'Not Set').map(method => method.name);
+  linkedStatus.textContent = linkedMethodNames.length ? linkedMethodNames.join(' · ') : 'Not Linked';
 
   // Save details for withdraw
   userSavedDetails = {
     upi: (user.upiId && user.upiId !== 'Not Set') ? user.upiId : '',
+    amazon: (user.amazonEmail && user.amazonEmail !== 'Not Set') ? user.amazonEmail : '',
     bank: (user.bankAccNo && user.bankAccNo !== 'Not Set') ? user.bankAccNo : '',
     wallet: (user.walletNumber && user.walletNumber !== '') ? user.walletNumber :
             ((user.walletAccount && user.walletAccount !== 'Not Set') ? user.walletAccount : ''),
@@ -1377,12 +1402,25 @@ function closeWithdrawModal() {
 function renderModalMethods() {
   const grid = document.getElementById('modalMethodGrid');
 
-  const methods = [
-    { key: 'upi', name: 'UPI', icon: 'zap', details: userSavedDetails.upi },
-    { key: 'bank', name: 'Bank', icon: 'landmark', details: userSavedDetails.bank },
-    { key: 'wallet', name: 'Wallet', icon: 'wallet', details: userSavedDetails.wallet },
-    { key: 'redeem', name: 'Redeem', icon: 'gift', details: userSavedDetails.redeem }
-  ];
+  const methodCatalog = {
+    upi: { name: 'UPI', icon: 'zap', details: userSavedDetails.upi },
+    bank: { name: 'Bank', icon: 'landmark', details: userSavedDetails.bank },
+    amazon: { name: 'Amazon Pay', icon: 'shopping-bag', details: userSavedDetails.amazon },
+    redeem: { name: 'Redeem', icon: 'gift', details: userSavedDetails.redeem }
+  };
+  const methods = withdrawMethodList
+    .map(setting => ({ ...methodCatalog[setting.key], key: setting.key, minAmount: Number(setting.minAmount) || 0, maxAmount: Number(setting.maxAmount) || 0 }))
+    .filter(method => method.name);
+
+  if (!methods.length) {
+    grid.innerHTML = '<div class="withdraw-methods-empty">Withdrawals are currently unavailable.</div>';
+    selectedMethod = null;
+    selectedMethodLabel = '';
+    document.getElementById('modalLinkSection').classList.remove('active');
+    document.getElementById('modalMinLabel').textContent = minWithdraw;
+    document.getElementById('modalMaxLabel').textContent = maxWithdraw;
+    return;
+  }
 
   let html = '';
   methods.forEach(m => {
@@ -1418,6 +1456,7 @@ function modalSelectMethod(methodKey) {
 
   const methodData = {
     upi: { label: 'UPI', inputLabel: 'Enter your UPI ID', placeholder: 'yourname@upi' },
+    amazon: { label: 'Amazon Pay', inputLabel: 'Enter your Amazon Pay email', placeholder: 'name@example.com' },
     bank: { label: 'Bank', inputLabel: 'Enter Bank Account Number', placeholder: 'Enter account number' },
     wallet: { label: 'Wallet', inputLabel: 'Enter Wallet ID', placeholder: 'Enter wallet ID' },
     redeem: { label: 'Redeem', inputLabel: 'Enter Redeem Code', placeholder: 'Enter redeem code' }
@@ -1426,7 +1465,11 @@ function modalSelectMethod(methodKey) {
   const m = methodData[methodKey];
   if (!m) return;
 
+  if (!withdrawMethodList.some(method => method.key === methodKey)) return;
   selectedMethodLabel = m.label;
+  const selectedSettings = withdrawMethodList.find(method => method.key === methodKey);
+  document.getElementById('modalMinLabel').textContent = Number(selectedSettings.minAmount) > 0 ? selectedSettings.minAmount : minWithdraw;
+  document.getElementById('modalMaxLabel').textContent = Number(selectedSettings.maxAmount) > 0 ? selectedSettings.maxAmount : maxWithdraw;
 
   document.querySelectorAll('.modal-method-btn').forEach(b => {
     b.classList.toggle('selected', b.dataset.method === methodKey);
@@ -1466,6 +1509,7 @@ async function modalLinkMethodNow(event) {
 
   const fieldMap = {
     upi: 'upiId',
+    amazon: 'amazonEmail',
     bank: 'bankAccNo',
     wallet: 'walletAccount',
     redeem: 'redeemCodeAddr'
@@ -1549,14 +1593,23 @@ async function modalSubmitWithdraw() {
     return;
   }
 
-  if (amount < minWithdraw) {
-    showToast(`Minimum withdrawal is ₹${minWithdraw}`);
+  const methodSettings = withdrawMethodList.find(method => method.key === selectedMethod);
+  if (!methodSettings) {
+    showToast('No active withdrawal methods are available');
+    haptic('error');
+    return;
+  }
+  const methodMin = Number(methodSettings.minAmount) > 0 ? Number(methodSettings.minAmount) : minWithdraw;
+  const methodMax = Number(methodSettings.maxAmount) > 0 ? Number(methodSettings.maxAmount) : maxWithdraw;
+
+  if (amount < methodMin) {
+    showToast(`Minimum withdrawal is ₹${methodMin}`);
     haptic('error');
     return;
   }
 
-  if (amount > maxWithdraw) {
-    showToast(`Maximum withdrawal is ₹${maxWithdraw}`);
+  if (methodMax > 0 && amount > methodMax) {
+    showToast(`Maximum withdrawal is ₹${methodMax}`);
     haptic('error');
     return;
   }
@@ -1590,7 +1643,7 @@ async function modalSubmitWithdraw() {
       body: JSON.stringify({
         userId,
         amount,
-        method: selectedMethodLabel
+        method: selectedMethod
       })
     });
 
