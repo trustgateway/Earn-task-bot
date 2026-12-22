@@ -6026,7 +6026,10 @@ app.get("/miniapp/gift", (req, res) => res.sendFile(path.join(__dirname, "public
 app.get("/miniapp/verify", (req, res) => res.sendFile(path.join(__dirname, "public", "verify.html")));
 app.get("/miniapp/task", (req, res) => res.sendFile(path.join(__dirname, "public", "task.html")));
 app.get("/miniapp/pay", (req, res) => res.sendFile(path.join(__dirname, "public", "pay.html")));
-app.get("/miniapp/profile", (req, res) => res.sendFile(path.join(__dirname, "public", "profile.html")));
+app.get("/miniapp/profile", (req, res) => {
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  res.sendFile(path.join(__dirname, "public", "profile.html"));
+});
 app.get("/miniapp/admin", (req, res) => res.sendFile(path.join(__dirname, "public", "admin.html")));
 app.get("/miniapp/history", (req, res) => res.sendFile(path.join(__dirname, "public", "history.html")));
 
@@ -6400,7 +6403,7 @@ app.get("/miniapp/api/config", async (req, res) => {
     var config = {
       appLogo: await getConfig("app_logo", "Task Earn Bot"),
       appName: await getConfig("app_logo", "Task Earn Bot"),
-      botUsername: (await getConfig("bot_username", "")) || (bot.botInfo ? bot.botInfo.username : ""),
+      botUsername: (bot.botInfo && bot.botInfo.username) || (await getConfig("bot_username", "")),
       minWithdraw: cfgMin > 0 ? cfgMin : 10,
       maxWithdraw: cfgMax > 0 ? cfgMax : 10000,
       supportUsername: await getConfig("support_username", "Not Set"),
@@ -6463,6 +6466,8 @@ app.get("/miniapp/api/payment-methods/:userId", async (req, res) => {
       return {
         name: method.name,
         icon: method.icon,
+        key: method.key,
+        detailsKey: method.detailsKey,
         value: getMiniAppPaymentDetail(user, method.detailsKey)
       };
     });
