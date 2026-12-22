@@ -198,6 +198,27 @@
   stroke: #ff6464;
 }
 
+/* Compact glass redemption card placed below the receiver lookup. */
+.pay-gift-card { padding:15px 16px !important;border:1px solid rgba(255,255,255,.15) !important;background:radial-gradient(ellipse at 0 0,rgba(255,255,255,.09),transparent 52%),linear-gradient(145deg,rgba(22,22,22,.97),rgba(5,5,5,.98)) !important;box-shadow:0 14px 34px rgba(0,0,0,.48),inset 0 1px rgba(255,255,255,.1) !important; }
+.pay-gift-heading { display:flex;align-items:center;gap:10px;margin-bottom:14px; }
+.pay-gift-heading > span:last-child { display:grid;gap:4px;min-width:0; }
+.pay-gift-heading b { color:#f5f5f5;font-size:13px;font-weight:800; }
+.pay-gift-heading small { color:#999;font-size:10px;line-height:1.35; }
+.pay-gift-icon { display:grid;place-items:center;width:38px;height:38px;flex:0 0 38px;border:1px solid rgba(255,255,255,.15);border-radius:12px;background:rgba(255,255,255,.07); }
+.pay-gift-icon svg { width:18px;height:18px;stroke:#f2f2f2 !important; }
+.pay-gift-label { display:block;margin-bottom:7px;color:#aaa;font-size:8px;font-weight:850;letter-spacing:1.5px; }
+.pay-gift-row { display:flex;align-items:stretch;gap:8px; }
+.pay-gift-row input { flex:1;min-width:0;padding:12px;border:1px solid rgba(255,255,255,.14);border-radius:11px;background:rgba(0,0,0,.48);color:#f4f4f4;font:inherit;font-size:12px;font-weight:700;letter-spacing:.6px;outline:none; }
+.pay-gift-row input:focus { border-color:rgba(255,255,255,.38);box-shadow:0 0 0 3px rgba(255,255,255,.045); }
+.pay-gift-row input::placeholder { color:#707070;letter-spacing:0; }
+.pay-gift-row button { display:flex;align-items:center;justify-content:center;gap:6px;flex:0 0 auto;min-width:86px;padding:0 12px;border:1px solid rgba(255,255,255,.2);border-radius:11px;background:linear-gradient(135deg,#f5f5f5,#cfcfcf);color:#111;font:inherit;font-size:10px;font-weight:900;letter-spacing:.4px; }
+.pay-gift-row button svg { width:14px;height:14px;stroke:#111 !important; }
+.pay-gift-row button:disabled { opacity:.55; }
+.pay-gift-message { min-height:0;margin-top:0;color:#bbb;font-size:10px;line-height:1.4; }
+.pay-gift-message:not(:empty) { margin-top:9px;padding:9px 10px;border:1px solid rgba(255,255,255,.11);border-radius:10px;background:rgba(255,255,255,.04); }
+.pay-gift-message.success { color:#eee;border-color:rgba(255,255,255,.22); }
+.pay-gift-message.error { color:#ffcaca;border-color:rgba(255,150,150,.2); }
+
 /* Amount input */
 .amount-input-wrap {
   display: flex;
@@ -705,6 +726,20 @@
       <div id="userCheckMsg" class="check-msg"></div>
     </div>
 
+    <!-- QUICK GIFT CODE REDEMPTION -->
+    <section class="pay-card glass pay-gift-card" aria-labelledby="payGiftTitle">
+      <div class="pay-gift-heading">
+        <span class="pay-gift-icon"><i data-lucide="gift"></i></span>
+        <span><b id="payGiftTitle">Redeem a Gift Code</b><small>Claim a code and add its reward to your balance</small></span>
+      </div>
+      <label class="pay-gift-label" for="quickGiftCode">GIFT CODE</label>
+      <div class="pay-gift-row">
+        <input id="quickGiftCode" type="text" placeholder="Enter your code" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="64">
+        <button id="quickGiftClaimBtn" type="button" onclick="claimQuickGift()"><i data-lucide="sparkles"></i><span>CLAIM</span></button>
+      </div>
+      <div id="quickGiftMsg" class="pay-gift-message" role="status" aria-live="polite"></div>
+    </section>
+
     <!-- Amount Input -->
     <div class="pay-card glass" id="amountCard" style="display:none;">
       <label class="pay-label">
@@ -983,6 +1018,53 @@ function updateQuickButtons() {
 }
 
 // ============================================================
+// 🎁 QUICK GIFT CODE CLAIM
+// ============================================================
+async function claimQuickGift() {
+  const input = document.getElementById('quickGiftCode');
+  const message = document.getElementById('quickGiftMsg');
+  const button = document.getElementById('quickGiftClaimBtn');
+  const code = (input?.value || '').trim();
+  message.className = 'pay-gift-message';
+  message.textContent = '';
+  if (!MY_ID) {
+    message.textContent = 'Open Quick Pay inside Telegram to claim a code.';
+    message.classList.add('error');
+    return;
+  }
+  if (!code) {
+    message.textContent = 'Enter a gift code first.';
+    message.classList.add('error');
+    input?.focus();
+    return;
+  }
+  button.disabled = true;
+  button.querySelector('span').textContent = 'CHECKING';
+  message.textContent = 'Checking your code…';
+  try {
+    const response = await fetch('/miniapp/api/gift/redeem', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: MY_ID, code })
+    });
+    const data = await response.json();
+    if (!response.ok || !data.success) throw new Error(data.error || 'Invalid or unavailable gift code.');
+    message.textContent = `Gift code claimed — ₹${(Number(data.amount) || 0).toFixed(2)} added to your balance.`;
+    message.classList.add('success');
+    input.value = '';
+    haptic('success');
+    await loadMyBalance();
+  } catch (error) {
+    message.textContent = error.message || 'Could not claim the gift code. Try again.';
+    message.classList.add('error');
+    haptic('error');
+  } finally {
+    button.disabled = false;
+    button.querySelector('span').textContent = 'CLAIM';
+  }
+}
+
+// ============================================================
 // 🔍 CHECK USER
 // ============================================================
 async function checkUser() {
@@ -1256,6 +1338,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('payAmount')?.addEventListener('keypress', (e) => {
     if (e.key === 'Enter') initiatePay();
   });
+  document.getElementById('quickGiftCode')?.addEventListener('keypress', (e) => {
+    if (e.key === 'Enter') claimQuickGift();
+  });
 
   setTimeout(renderIcons, 500);
   setTimeout(renderIcons, 1500);
@@ -1273,6 +1358,7 @@ document.addEventListener('gesturestart', e => e.preventDefault());
 
 // Expose globals
 window.checkUser = checkUser;
+window.claimQuickGift = claimQuickGift;
 window.setAmount = setAmount;
 window.initiatePay = initiatePay;
 window.cancelPay = cancelPay;

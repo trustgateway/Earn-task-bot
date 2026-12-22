@@ -142,6 +142,36 @@ html, body {
   background: rgba(0, 255, 136, 0.15);
 }
 
+.topbar-bot-admin {
+  display:flex;align-items:center;justify-content:center;gap:6px;min-width:80px;height:38px;
+  padding:0 10px;border:1px solid rgba(255,255,255,.2);border-radius:12px;
+  background:linear-gradient(145deg,rgba(255,255,255,.13),rgba(255,255,255,.045));color:#f1f1f1;font:inherit;font-size:9px;font-weight:850;letter-spacing:.55px;cursor:pointer;
+  box-shadow:inset 0 1px rgba(255,255,255,.12),0 5px 14px rgba(0,0,0,.25);
+}
+.topbar-bot-admin .icon { width:15px;height:15px;stroke:#eee; }
+.topbar-bot-admin:active { transform:scale(.94);background:rgba(255,255,255,.13); }
+
+.admin-bridge-card {
+  position:relative;overflow:hidden;margin:0 0 14px;padding:16px;
+  border:1px solid rgba(255,255,255,.16);border-radius:19px;
+  background:radial-gradient(ellipse at 0 0,rgba(255,255,255,.11),transparent 55%),linear-gradient(145deg,rgba(25,25,25,.96),rgba(6,6,6,.98));
+  box-shadow:inset 0 1px rgba(255,255,255,.12),0 14px 32px rgba(0,0,0,.35);
+}
+.admin-bridge-head { display:flex;align-items:center;gap:11px;margin-bottom:14px; }
+.admin-bridge-icon { display:grid;place-items:center;width:40px;height:40px;flex:0 0 40px;border:1px solid rgba(255,255,255,.17);border-radius:13px;background:rgba(255,255,255,.075); }
+.admin-bridge-icon svg { width:19px;height:19px;stroke:#f3f3f3; }
+.admin-bridge-copy { flex:1;min-width:0; }
+.admin-bridge-copy strong { display:block;color:#f3f3f3;font-size:12px;font-weight:900;letter-spacing:.55px; }
+.admin-bridge-copy small { display:block;margin-top:5px;color:#999;font-size:10px;line-height:1.45; }
+.admin-bridge-badge { padding:5px 7px;border:1px solid rgba(255,255,255,.15);border-radius:999px;background:rgba(255,255,255,.06);color:#ddd;font-size:8px;font-weight:850;letter-spacing:.55px;white-space:nowrap; }
+.admin-bridge-actions { display:grid;grid-template-columns:1fr 1fr;gap:8px; }
+.admin-bridge-actions.single { grid-template-columns:1fr; }
+.admin-bridge-actions button { display:flex;align-items:center;justify-content:center;gap:7px;min-height:40px;padding:8px;border:1px solid rgba(255,255,255,.18);border-radius:11px;background:linear-gradient(135deg,#f2f2f2,#c9c9c9);color:#111;font:inherit;font-size:9px;font-weight:900;letter-spacing:.35px;cursor:pointer; }
+.admin-bridge-actions button.secondary { background:rgba(255,255,255,.07);color:#eee; }
+.admin-bridge-actions button svg { width:15px;height:15px;stroke:currentColor; }
+.admin-bridge-actions button:active { transform:scale(.97); }
+@media(max-width:360px) { .admin-bridge-actions { grid-template-columns:1fr; } }
+
 .topbar-refresh.spinning .icon {
   animation: spin 0.8s linear infinite;
 }
@@ -1154,6 +1184,9 @@ html, body {
         <span class="topbar-title">ADMIN CONTROL</span>
       </div>
     </div>
+    <button class="topbar-bot-admin" id="botAdminLinkButton" onclick="openBotAdmin()" style="display:none;" aria-label="Open bot Admin Panel">
+      <i data-lucide="message-circle" class="icon"></i><span>BOT ADMIN</span>
+    </button>
     <button class="topbar-refresh" id="refreshBtn" onclick="refreshAll()">
       <i data-lucide="refresh-cw" class="icon"></i>
     </button>
@@ -1281,6 +1314,17 @@ html, body {
          TAB: DASHBOARD
          ═══════════════════════════════════════════════════════ -->
     <div id="tab-dashboard" class="tab-content active">
+      <section class="admin-bridge-card" aria-label="Switch between Admin Panels">
+        <div class="admin-bridge-head">
+          <span class="admin-bridge-icon"><i data-lucide="panels-top-left"></i></span>
+          <span class="admin-bridge-copy"><strong>BOT ↔ MINI APP ADMIN</strong><small>Switch between the Telegram bot panel and the full Mini App controls.</small></span>
+          <span class="admin-bridge-badge">LINKED</span>
+        </div>
+        <div class="admin-bridge-actions">
+          <button id="botAdminPanelAction" type="button" onclick="openBotAdmin()"><i data-lucide="message-circle"></i><span>OPEN BOT ADMIN</span></button>
+          <button id="tgAccountsBridgeAction" class="secondary" type="button" onclick="switchTab('tgaccounts')" style="display:none"><i data-lucide="smartphone"></i><span>TELEGRAM ACCOUNTS</span></button>
+        </div>
+      </section>
       <div class="glass" style="padding:16px;">
         <div class="section-title">
           <i data-lucide="zap" class="icon"></i>
@@ -2158,6 +2202,18 @@ function goHome() {
   window.location.href = '/miniapp/profile';
 }
 
+function openBotAdmin() {
+  const username = String(appConfig.botUsername || '').trim().replace(/^@+/, '').split(/[/?#]/)[0];
+  if (!/^[A-Za-z0-9_]{5,32}$/.test(username)) {
+    showToast('Bot username is not configured');
+    return;
+  }
+  const link = `https://t.me/${username}?start=adminpanel`;
+  if (tg?.openTelegramLink) tg.openTelegramLink(link);
+  else window.open(link, '_blank', 'noopener');
+  haptic('light');
+}
+
 // ============================================================
 // 📝 CUSTOM INPUT MODAL
 // ============================================================
@@ -2264,7 +2320,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   isAdminUser = true;
   isOwner = data.isOwner || false;
-
   document.getElementById('loadingContainer').style.display = 'none';
   document.getElementById('adminContent').style.display = 'block';
 
@@ -2276,6 +2331,18 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Load initial data
   await loadConfig();
+  const botUsername = String(appConfig.botUsername || '').trim().replace(/^@+/, '').split(/[/?#]/)[0];
+  const canOpenBotAdmin = /^[A-Za-z0-9_]{5,32}$/.test(botUsername);
+  const botAdminLinkButton = document.getElementById('botAdminLinkButton');
+  const botAdminPanelAction = document.getElementById('botAdminPanelAction');
+  if (canOpenBotAdmin && botAdminLinkButton) botAdminLinkButton.style.display = 'flex';
+  if (botAdminPanelAction) botAdminPanelAction.style.display = canOpenBotAdmin ? 'flex' : 'none';
+  if (isOwner) {
+    const tgAccountsBridgeAction = document.getElementById('tgAccountsBridgeAction');
+    if (tgAccountsBridgeAction) tgAccountsBridgeAction.style.display = 'flex';
+  }
+  const bridgeActions = document.querySelector('.admin-bridge-actions');
+  if (bridgeActions && bridgeActions.querySelectorAll('button[style*="display: flex"]').length === 1) bridgeActions.classList.add('single');
   await loadStats();
   if (isOwner) await initializeTgAccountManager();
   const requestedTab = new URLSearchParams(window.location.search).get('tab');
@@ -3242,6 +3309,7 @@ function removeAdmin(adminId) {
 // 🚀 EXPOSE GLOBALS
 // ============================================================
 window.goHome = goHome;
+window.openBotAdmin = openBotAdmin;
 window.switchTab = switchTab;
 window.refreshAll = refreshAll;
 window.approveWd = approveWd;
