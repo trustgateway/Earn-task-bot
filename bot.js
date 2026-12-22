@@ -534,6 +534,46 @@ const balanceHistorySchema = new mongoose.Schema({
 });
 const BalanceHistory = mongoose.models.BalanceHistory || mongoose.model("BalanceHistory", balanceHistorySchema);
 
+const miniAppNotificationSchema = new mongoose.Schema({
+  userId: { type: Number, required: true, index: true },
+  type: { type: String, default: "balance" },
+  title: { type: String, default: "Balance received" },
+  message: { type: String, default: "" },
+  amount: { type: Number, default: 0 },
+  sourceId: { type: String, default: "" },
+  createdAt: { type: Date, default: Date.now }
+});
+miniAppNotificationSchema.index({ userId: 1, createdAt: -1 });
+const MiniAppNotification = mongoose.models.MiniAppNotification || mongoose.model("MiniAppNotification", miniAppNotificationSchema);
+
+const miniAppNotificationStateSchema = new mongoose.Schema({
+  userId: { type: Number, required: true, unique: true },
+  readIds: { type: [String], default: [] },
+  dismissedIds: { type: [String], default: [] },
+  updatedAt: { type: Date, default: Date.now }
+});
+const MiniAppNotificationState = mongoose.models.MiniAppNotificationState || mongoose.model("MiniAppNotificationState", miniAppNotificationStateSchema);
+
+async function storeMiniAppBroadcastNotifications(recipientIds, broadcastId, rawMessage, messageType) {
+  try {
+    var recipients = Array.from(new Set((recipientIds || []).map(Number).filter(function(id) { return Number.isSafeInteger(id) && id > 0; })));
+    if (!recipients.length) return true;
+    var cleanMessage = stripMiniAppNotificationMarkup(rawMessage || "");
+    if (!cleanMessage) cleanMessage = messageType === "forward" ? "A new message was shared from the bot." : "A new " + String(messageType || "") + " announcement was sent by the bot.";
+    var createdAt = new Date();
+    for (var i = 0; i < recipients.length; i += 400) {
+      var batch = recipients.slice(i, i + 400).map(function(uid) {
+        return { userId: uid, type: "broadcast", title: "Bot announcement", message: cleanMessage.slice(0, 4000), amount: 0, sourceId: String(broadcastId), createdAt: createdAt };
+      });
+      await MiniAppNotification.insertMany(batch, { ordered: false });
+    }
+    return true;
+  } catch (e) {
+    console.error("Store Mini App broadcast notifications:", e.message);
+    return false;
+  }
+}
+
 const adminLogSchema = new mongoose.Schema({
   adminId: { type: Number, required: true },
   adminName: { type: String, default: "" },
@@ -716,6 +756,7 @@ const broadcastSchema = new mongoose.Schema({
   totalCount: { type: Number, default: 0 },
   timeTaken: { type: Number, default: 0 },
   status: { type: String, default: "Pending" },
+  notificationsStored: { type: Boolean, default: false },
   createdAt: { type: Date, default: Date.now }
 });
 const Broadcast = mongoose.models.Broadcast || mongoose.model("Broadcast", broadcastSchema);
@@ -922,7 +963,16 @@ async function getMethodPayoutChannel(method, methodObj) {
 
 async function logBalanceHistory(userId, action, amount) {
   try {
-    await BalanceHistory.create({ userId, action, amount });
+    var entry = await BalanceHistory.create({ userId, action, amount });
+    if (Number(amount) > 0) {
+      var cleanAction = String(action || "Balance updated").slice(0, 1000);
+      var isAdminCredit = /admin.*(add|balance)|balance.*admin/i.test(cleanAction);
+      await MiniAppNotification.create({
+        userId: Number(userId), type: "balance",
+        title: isAdminCredit ? "Balance added by Admin" : "Balance received",
+        message: cleanAction, amount: Number(amount), createdAt: entry.createdAt || new Date()
+      }).catch(function(err) { console.error("Mini App balance notification:", err.message); });
+    }
   } catch (e) {
     console.error("logBalanceHistory:", e.message);
   }
@@ -3863,6 +3913,7 @@ async function runBroadcast(adminId, ctx, cacheObj, totalUsers) {
     var allUsers = await User.find({}).lean();
     var total = allUsers.length;
     var sent = 0, failed = 0, processed = 0;
+    var successfulUserIds = [];
     var mode = cacheObj.mode || "direct";
     var modeIcon = mode === "direct" ? "\uD83D\uDE80" : "\uD83D\uDD04";
     var modeText = mode === "direct" ? "DIRECT MODE" : "FORWARD MODE";
@@ -3883,6 +3934,7 @@ async function runBroadcast(adminId, ctx, cacheObj, totalUsers) {
           await sendBroadcastWithButtons(bot, u.userId, cacheObj, inlineKb);
         }
         sent++;
+        successfulUserIds.push(u.userId);
       } catch (e) { failed++; }
       processed++;
       var now = Date.now();
@@ -3901,7 +3953,8 @@ async function runBroadcast(adminId, ctx, cacheObj, totalUsers) {
     var totalTime = (Date.now() - startTime) / 1000;
     var avgSpeed = totalTime > 0 ? total / totalTime : 0;
     var broadcastId = Math.floor(100000 + Math.random() * 900000).toString();
-    await Broadcast.create({ broadcastId: broadcastId, adminId: adminId, adminName: "Admin", messageType: cacheObj.type || "text", content: cacheObj.content || cacheObj.caption || "", fileId: cacheObj.fileId || "", sentCount: sent, failedCount: failed, totalCount: total, timeTaken: parseFloat(totalTime.toFixed(1)), status: failed === 0 ? "Completed" : "Partial" });
+    var broadcastNotificationsStored = await storeMiniAppBroadcastNotifications(successfulUserIds, broadcastId, cacheObj.content || cacheObj.caption || "", cacheObj.type || "text");
+    await Broadcast.create({ broadcastId: broadcastId, adminId: adminId, adminName: "Admin", messageType: cacheObj.type || "text", content: cacheObj.content || cacheObj.caption || "", fileId: cacheObj.fileId || "", sentCount: sent, failedCount: failed, totalCount: total, timeTaken: parseFloat(totalTime.toFixed(1)), status: failed === 0 ? "Completed" : "Partial", notificationsStored: broadcastNotificationsStored });
     if (statusMsg) {
       try {
         await bot.api.editMessageText(adminId, statusMsg.message_id, "\u2705 <b>Broadcast Completed!</b>\n\n\uD83D\uDCE2 <b>Mode:</b> " + modeIcon + " " + modeText + "\n\uD83D\uDC65 <b>Total:</b> " + total + "\n\u2705 <b>Success:</b> " + sent + "\n\u274C <b>Failed:</b> " + failed + "\n\u26A1 <b>Avg Speed:</b> " + avgSpeed.toFixed(1) + " msg/sec\n\u23F1\uFE0F <b>Time:</b> " + totalTime.toFixed(1) + "s", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "\u2B05\uFE0F Back", callback_data: "admin", style: "primary" }]] } });
@@ -6846,6 +6899,77 @@ async function miniAppUserHistory(req, res) {
 app.get("/miniapp/api/user/:userId/history", miniAppUserHistory);
 app.get("/miniapp/api/user-history/:userId", miniAppUserHistory);
 
+function stripMiniAppNotificationMarkup(value) {
+  return String(value || "")
+    .replace(/<br\s*\/?\s*>/gi, "\n")
+    .replace(/<\/(p|div|li|blockquote)>/gi, "\n")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n[ \t]+/g, "\n")
+    .trim()
+    .slice(0, 4000);
+}
+app.get("/miniapp/api/user/:userId/notifications", async (req, res) => {
+  try {
+    var uid = parseMiniAppUserId(req.params.userId);
+    if (!uid) return res.status(400).json({ success: false, error: "Invalid user" });
+    if (!assertMiniAppOwnership(req, res, uid)) return;
+    var results = await Promise.all([
+      MiniAppNotificationState.findOne({ userId: uid }).lean(),
+      Broadcast.find({ status: { $in: ["Completed", "Partial"] }, sentCount: { $gt: 0 }, notificationsStored: { $ne: true } }).sort({ createdAt: -1 }).limit(30).lean(),
+      MiniAppNotification.find({ userId: uid }).sort({ createdAt: -1 }).limit(150).lean()
+    ]);
+    var state = results[0] || { readIds: [], dismissedIds: [] };
+    var broadcasts = results[1] || [];
+    var credits = results[2] || [];
+    var readIds = new Set(state.readIds || []);
+    var dismissedIds = new Set(state.dismissedIds || []);
+    var notifications = [];
+    broadcasts.forEach(function(item) {
+      var id = "broadcast:" + String(item.broadcastId);
+      if (dismissedIds.has(id)) return;
+      var message = stripMiniAppNotificationMarkup(item.content || "");
+      if (!message) message = item.messageType === "forward" ? "A new message was shared from the bot." : "A new " + String(item.messageType || "") + " announcement was sent by the bot.";
+      notifications.push({ id: id, type: "broadcast", title: "Bot announcement", message: message, amount: null, createdAt: item.createdAt, read: readIds.has(id) });
+    });
+    credits.forEach(function(item) {
+      var id = "notice:" + String(item._id);
+      if (dismissedIds.has(id)) return;
+      notifications.push({ id: id, type: item.type === "broadcast" ? "broadcast" : "balance", title: stripMiniAppNotificationMarkup(item.title || "Balance received"), message: stripMiniAppNotificationMarkup(item.message || "Balance was added to your account."), amount: Number(item.amount) || 0, createdAt: item.createdAt, read: readIds.has(id) });
+    });
+    notifications.sort(function(a, b) { return new Date(b.createdAt || 0) - new Date(a.createdAt || 0); });
+    notifications = notifications.slice(0, 250);
+    res.json({ success: true, notifications: notifications, unreadCount: notifications.filter(function(item) { return !item.read; }).length });
+  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/user/:userId/notifications/action", async (req, res) => {
+  try {
+    var uid = parseMiniAppUserId(req.params.userId);
+    if (!uid) return res.status(400).json({ success: false, error: "Invalid user" });
+    if (!assertMiniAppOwnership(req, res, uid)) return;
+    var body = req.body || {};
+    var action = String(body.action || "");
+    if (action !== "read" && action !== "dismiss") return res.status(400).json({ success: false, error: "Invalid notification action" });
+    var ids = (Array.isArray(body.ids) ? body.ids : [body.id]).map(function(id) { return String(id || ""); }).filter(function(id) { return /^(notice:[a-f0-9]{24}|broadcast:[A-Za-z0-9_-]{1,40})$/i.test(id); }).slice(0, 250);
+    if (!ids.length) return res.status(400).json({ success: false, error: "No valid notifications selected" });
+    var additions = { readIds: { $each: ids } };
+    if (action === "dismiss") additions.dismissedIds = { $each: ids };
+    await MiniAppNotificationState.findOneAndUpdate(
+      { userId: uid },
+      { $setOnInsert: { userId: uid }, $set: { updatedAt: new Date() }, $addToSet: additions },
+      { upsert: true, new: true }
+    );
+    res.json({ success: true });
+  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+});
+
 app.get("/miniapp/api/config", async (req, res) => {
   try {
     var cfgMin = Number(await getConfig("min_withdraw", 0)) || 0;
@@ -7701,13 +7825,21 @@ app.post("/miniapp/api/admin/broadcast", async (req, res) => {
     var message = String(body.message || body.text || "").trim();
     if (!message) return res.json({ success: false, error: "Enter a message" });
     var users = await User.find({}).select("userId").lean();
-    var sent = 0, failed = 0;
+    var sent = 0, failed = 0, successfulUserIds = [];
     for (var i = 0; i < users.length; i++) {
       try {
         await bot.api.sendMessage(users[i].userId, message, { parse_mode: "HTML" });
         sent++;
+        successfulUserIds.push(users[i].userId);
       } catch (e) { failed++; }
     }
+    var broadcastId = "MA" + Date.now().toString(36).toUpperCase() + Math.floor(Math.random() * 10000).toString(36).toUpperCase();
+    var broadcastNotificationsStored = await storeMiniAppBroadcastNotifications(successfulUserIds, broadcastId, message, "text");
+    await Broadcast.create({
+      broadcastId: broadcastId, adminId: adminId, adminName: "Mini App Admin", messageType: "text",
+      content: message, sentCount: sent, failedCount: failed, totalCount: users.length,
+      status: failed === 0 ? "Completed" : "Partial", notificationsStored: broadcastNotificationsStored
+    });
     await logAdminAction(adminId, "MiniApp Admin", "Broadcast Sent", "Sent: " + sent + ", Failed: " + failed, 0, null);
     res.json({ success: true, sent: sent, failed: failed });
   } catch (e) { res.json({ success: false, error: e.message }); }
