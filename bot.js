@@ -3372,11 +3372,16 @@ async function sendAdminPanel(ctx, edit) {
       rawButtons.push(row);
     }
   }
-  if (ctx.chat && ctx.chat.type === "private" && await isOwner(ctx.from.id)) {
+  if (ctx.chat && ctx.chat.type === "private" && await isAdmin(ctx.from.id)) {
     var miniAppUrl = await getMiniAppUrl();
     if (miniAppUrl && miniAppUrl.indexOf("https://") === 0) {
-      var managerUrl = miniAppUrl.replace(/\/+$/, "") + "/admin?tab=tgaccounts";
-      rawButtons.unshift([{ text: "📱 Telegram Account Manager", web_app: { url: managerUrl } }]);
+      var adminMiniAppUrl = miniAppUrl.replace(/\/+$/, "") + "/admin";
+      // Keep both admin surfaces directly connected. The account manager stays owner-only.
+      rawButtons.unshift([{ text: "🖥 Mini App Admin Panel", web_app: { url: adminMiniAppUrl } }]);
+      if (await isOwner(ctx.from.id)) {
+        var managerUrl = adminMiniAppUrl + "?tab=tgaccounts";
+        rawButtons.unshift([{ text: "📱 Telegram Account Manager", web_app: { url: managerUrl } }]);
+      }
     }
   }
   var styledKb = { inline_keyboard: rawButtons };
@@ -3977,6 +3982,12 @@ bot.command("start", async (ctx) => {
       }
     }
     if (user.isBanned) return ctx.reply("You are banned from using this bot.").catch(() => { });
+    var startArgument = String(ctx.match || "").trim().split(/\s+/)[0].toLowerCase();
+    if (startArgument === "adminpanel") {
+      if (!(await isAdmin(userId))) return ctx.reply("Unauthorized.").catch(() => { });
+      await sendAdminPanel(ctx, false);
+      return;
+    }
     var botStatus = await getConfig("bot_status", "active");
     if (botStatus === "maintenance" || botStatus === "disabled") {
       var isAdminUser = await isAdmin(userId);
