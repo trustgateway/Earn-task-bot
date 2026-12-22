@@ -5,6 +5,8 @@ const express = require("express");
 const path = require("path");
 const axios = require("axios");
 const crypto = require("crypto");
+const { TelegramClient } = require("teleproto");
+const { StringSession } = require("teleproto/sessions");
 
 const RUPEE = String.fromCharCode(8377);
 const configCache = { data: {}, loaded: false, lastLoad: 0 };
@@ -17,7 +19,7 @@ app.use(express.json({ limit: "10mb" }));
 app.use((req, res, next) => {
   res.header("Access-Control-Allow-Origin", "*");
   res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-  res.header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With");
+  res.header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, X-Telegram-Init-Data");
   if (req.method === "OPTIONS") return res.sendStatus(200);
   next();
 });
@@ -464,6 +466,12 @@ const taskSchema = new mongoose.Schema({
   link: { type: String, default: "" },
   description: { type: String, default: "" },
   taskType: { type: String, default: "photo" },
+  verifyMode: { type: String, enum: ["screenshot", "auto_refer"], default: "screenshot" },
+  targetBot: { type: String, default: "" },
+  keywords: { type: [String], default: [] },
+  telegramAccountId: { type: String, default: "" },
+  telegramAccount: { type: String, default: "" },
+  button: { type: mongoose.Schema.Types.Mixed, default: null },
   alertChannel: { type: String, default: "Not Set" },
   completedUsers: { type: [Number], default: [] },
   isActive: { type: Boolean, default: true },
@@ -531,6 +539,46 @@ const balanceHistorySchema = new mongoose.Schema({
   createdAt: { type: Date, default: Date.now }
 });
 const BalanceHistory = mongoose.models.BalanceHistory || mongoose.model("BalanceHistory", balanceHistorySchema);
+
+const miniAppNotificationSchema = new mongoose.Schema({
+  userId: { type: Number, required: true, index: true },
+  type: { type: String, default: "balance" },
+  title: { type: String, default: "Balance received" },
+  message: { type: String, default: "" },
+  amount: { type: Number, default: 0 },
+  sourceId: { type: String, default: "" },
+  createdAt: { type: Date, default: Date.now }
+});
+miniAppNotificationSchema.index({ userId: 1, createdAt: -1 });
+const MiniAppNotification = mongoose.models.MiniAppNotification || mongoose.model("MiniAppNotification", miniAppNotificationSchema);
+
+const miniAppNotificationStateSchema = new mongoose.Schema({
+  userId: { type: Number, required: true, unique: true },
+  readIds: { type: [String], default: [] },
+  dismissedIds: { type: [String], default: [] },
+  updatedAt: { type: Date, default: Date.now }
+});
+const MiniAppNotificationState = mongoose.models.MiniAppNotificationState || mongoose.model("MiniAppNotificationState", miniAppNotificationStateSchema);
+
+async function storeMiniAppBroadcastNotifications(recipientIds, broadcastId, rawMessage, messageType) {
+  try {
+    var recipients = Array.from(new Set((recipientIds || []).map(Number).filter(function(id) { return Number.isSafeInteger(id) && id > 0; })));
+    if (!recipients.length) return true;
+    var cleanMessage = stripMiniAppNotificationMarkup(rawMessage || "");
+    if (!cleanMessage) cleanMessage = messageType === "forward" ? "A new message was shared from the bot." : "A new " + String(messageType || "") + " announcement was sent by the bot.";
+    var createdAt = new Date();
+    for (var i = 0; i < recipients.length; i += 400) {
+      var batch = recipients.slice(i, i + 400).map(function(uid) {
+        return { userId: uid, type: "broadcast", title: "Bot announcement", message: cleanMessage.slice(0, 4000), amount: 0, sourceId: String(broadcastId), createdAt: createdAt };
+      });
+      await MiniAppNotification.insertMany(batch, { ordered: false });
+    }
+    return true;
+  } catch (e) {
+    console.error("Store Mini App broadcast notifications:", e.message);
+    return false;
+  }
+}
 
 const adminLogSchema = new mongoose.Schema({
   adminId: { type: Number, required: true },
@@ -609,6 +657,30 @@ const configSchema = new mongoose.Schema({
   value: { type: mongoose.Schema.Types.Mixed }
 });
 const Config = mongoose.models.Config || mongoose.model("Config", configSchema);
+
+// Owner-only Telegram MTProto account manager data. Sensitive values are
+// encrypted before they are written to MongoDB (see encryptTgSecret below).
+const tgApiConfigSchema = new mongoose.Schema({
+  adminId: { type: Number, required: true, unique: true },
+  apiId: { type: Number, required: true },
+  apiHashEncrypted: { type: String, required: true },
+  updatedAt: { type: Date, default: Date.now }
+});
+const TgApiConfig = mongoose.models.TgApiConfig || mongoose.model("TgApiConfig", tgApiConfigSchema);
+
+const linkedTelegramAccountSchema = new mongoose.Schema({
+  adminId: { type: Number, required: true, index: true },
+  telegramUserId: { type: String, required: true },
+  phone: { type: String, default: "" },
+  username: { type: String, default: "" },
+  firstName: { type: String, default: "" },
+  sessionEncrypted: { type: String, required: true },
+  isHidden: { type: Boolean, default: false },
+  createdAt: { type: Date, default: Date.now },
+  updatedAt: { type: Date, default: Date.now }
+});
+linkedTelegramAccountSchema.index({ adminId: 1, telegramUserId: 1 }, { unique: true });
+const LinkedTelegramAccount = mongoose.models.LinkedTelegramAccount || mongoose.model("LinkedTelegramAccount", linkedTelegramAccountSchema);
 
 const gatewaySchema = new mongoose.Schema({
   name: { type: String, required: true, unique: true },
@@ -691,6 +763,7 @@ const broadcastSchema = new mongoose.Schema({
   totalCount: { type: Number, default: 0 },
   timeTaken: { type: Number, default: 0 },
   status: { type: String, default: "Pending" },
+  notificationsStored: { type: Boolean, default: false },
   createdAt: { type: Date, default: Date.now }
 });
 const Broadcast = mongoose.models.Broadcast || mongoose.model("Broadcast", broadcastSchema);
@@ -897,7 +970,16 @@ async function getMethodPayoutChannel(method, methodObj) {
 
 async function logBalanceHistory(userId, action, amount) {
   try {
-    await BalanceHistory.create({ userId, action, amount });
+    var entry = await BalanceHistory.create({ userId, action, amount });
+    if (Number(amount) > 0) {
+      var cleanAction = String(action || "Balance updated").slice(0, 1000);
+      var isAdminCredit = /admin.*(add|balance)|balance.*admin/i.test(cleanAction);
+      await MiniAppNotification.create({
+        userId: Number(userId), type: "balance",
+        title: isAdminCredit ? "Balance added by Admin" : "Balance received",
+        message: cleanAction, amount: Number(amount), createdAt: entry.createdAt || new Date()
+      }).catch(function(err) { console.error("Mini App balance notification:", err.message); });
+    }
   } catch (e) {
     console.error("logBalanceHistory:", e.message);
   }
@@ -2168,15 +2250,53 @@ bot.callbackQuery(/^admwd_max_/, async (ctx) => {
   await ctx.editMessageText("Set Max Amount\n\nSend maximum amount:", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "admwd_edit_" + method, style: "primary" }]] } }).catch(() => { });
 });
 
-async function renderTaskManager(ctx) {
-  var tasks = await Task.find({ isComplete: true }).sort({ createdAt: -1 }).lean();
-  var text = "💡 <b>Here You Can Manage Your Tasks</b>\n\nSelect a task to view, edit, or delete it.";
+function formatTaskKeywords(keywords) {
+  if (!Array.isArray(keywords) || keywords.length === 0) return "Any message with User ID";
+  return keywords.map(function(keyword) { return String(keyword).trim(); }).filter(Boolean).join(", ") || "Any message with User ID";
+}
+
+function normalizeTaskTargetBot(value) {
+  var text = String(value || "").trim();
+  var match = text.match(/(?:https?:\/\/)?t\.me\/([A-Za-z0-9_]+)/i);
+  if (match) text = match[1];
+  text = text.replace(/^@+/, "");
+  return /^[A-Za-z0-9_]{5,32}$/.test(text) ? text : "";
+}
+
+function parseTaskKeywords(value) {
+  var text = String(value || "").trim();
+  if (!text || text === "-") return [];
+  return Array.from(new Set(text.split(",").map(function(word) { return word.trim().slice(0, 80); }).filter(Boolean))).slice(0, 20);
+}
+
+function linkedTaskAccountLabel(account) {
+  return (account.username ? "@" + account.username : (account.firstName || "Telegram account")) + (account.phone ? " · " + maskTgPhone(account.phone) : "");
+}
+
+async function renderTaskModeSelection(ctx) {
+  var text = "📋 <b>Manage Tasks</b>\n\nChoose how users will verify task completion. Screenshot Proof keeps the current task workflow unchanged. Auto Refer Verify creates a task with Telegram bot, keyword, and linked-account settings.";
+  var kb = new InlineKeyboard()
+    .row({ text: "📸 Screenshot Proof", callback_data: "tasks_mode_screenshot", style: "primary" })
+    .row({ text: "🤖 Auto Refer Verify", callback_data: "tasks_mode_auto_refer", style: "success" })
+    .row({ text: "⬅️ Back", callback_data: "admin", style: "primary" });
+  if (ctx.callbackQuery) await ctx.editMessageText(text, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
+  else await ctx.reply(text, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
+}
+
+async function renderTaskManager(ctx, mode) {
+  mode = mode === "auto_refer" ? "auto_refer" : "screenshot";
+  var query = mode === "auto_refer"
+    ? { isComplete: true, verifyMode: "auto_refer" }
+    : { isComplete: true, $or: [{ verifyMode: "screenshot" }, { verifyMode: { $exists: false } }] };
+  var tasks = await Task.find(query).sort({ createdAt: -1 }).lean();
+  var modeLabel = mode === "auto_refer" ? "Auto Refer Verify" : "Screenshot Proof";
+  var text = "💡 <b>" + modeLabel + " Tasks</b>\n\nSelect a task to view, edit, or delete it.";
   var kb = new InlineKeyboard();
   if (tasks.length === 0) kb.row({ text: "No Tasks", callback_data: "noop", style: "danger" });
   else {
     for (var i = 0; i < tasks.length; i++) {
       var t = tasks[i];
-      var shortName = t.title.length > 12 ? t.title.substring(0, 12) + ".." : t.title;
+      var shortName = (t.title || "Untitled").length > 12 ? t.title.substring(0, 12) + ".." : (t.title || "Untitled");
       var statusIcon = t.isActive !== false ? "🟢" : "🔴";
       kb.row(
         { text: "📄 " + shortName, callback_data: "view_task_" + t.taskId, style: "primary" },
@@ -2186,9 +2306,14 @@ async function renderTaskManager(ctx) {
       );
     }
   }
-  kb.row({ text: "➕ Add New Task", callback_data: "adm_create_task", style: "success" }, { text: "Search Task", callback_data: "adm_search_task", style: "primary" });
-  kb.row({ text: "➕ Add Channel For Task Alert", callback_data: "adm_task_alert_channel", style: "primary" });
-  kb.row({ text: "⬅️ Back", callback_data: "admin", style: "primary" });
+  if (mode === "auto_refer") {
+    kb.row({ text: "➕ Add Auto Refer Task", callback_data: "adm_create_auto_refer_task", style: "success" });
+    if (await isOwner(ctx.from.id)) kb.row({ text: "📱 Manage Telegram Accounts", callback_data: "manage_tg_accounts_list", style: "primary" });
+  } else {
+    kb.row({ text: "➕ Add New Task", callback_data: "adm_create_task", style: "success" }, { text: "Search Task", callback_data: "adm_search_task", style: "primary" });
+    kb.row({ text: "➕ Add Channel For Task Alert", callback_data: "adm_task_alert_channel", style: "primary" });
+  }
+  kb.row({ text: "🔙 Change Task Mode", callback_data: "adm_tasks_manager", style: "primary" });
   if (ctx.callbackQuery) await ctx.editMessageText(text, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
   else await ctx.reply(text, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
 }
@@ -2196,7 +2321,19 @@ async function renderTaskManager(ctx) {
 bot.callbackQuery("adm_tasks_manager", async (ctx) => {
   ctx.answerCallbackQuery().catch(() => { });
   if (!(await isAdmin(ctx.from.id))) return;
-  await renderTaskManager(ctx);
+  await renderTaskModeSelection(ctx);
+});
+
+bot.callbackQuery("tasks_mode_screenshot", async (ctx) => {
+  await ctx.answerCallbackQuery().catch(() => { });
+  if (!(await isAdmin(ctx.from.id))) return;
+  await renderTaskManager(ctx, "screenshot");
+});
+
+bot.callbackQuery("tasks_mode_auto_refer", async (ctx) => {
+  await ctx.answerCallbackQuery().catch(() => { });
+  if (!(await isAdmin(ctx.from.id))) return;
+  await renderTaskManager(ctx, "auto_refer");
 });
 
 bot.callbackQuery("adm_task_alert_channel", async (ctx) => {
@@ -2207,34 +2344,206 @@ bot.callbackQuery("adm_task_alert_channel", async (ctx) => {
   await ctx.editMessageText("➕ <b>Add Channel For Task Alert</b>\n\n📌 Current: <code>" + current + "</code>\n\n📝 Send Channel Username:\n\nExample:\n<code>@yourchannel</code>\n<code>-1001234567890</code>", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "adm_tasks_manager", style: "danger" }]] } }).catch(() => { });
 });
 
-bot.callbackQuery(/^view_task_/, async (ctx) => {
-  ctx.answerCallbackQuery().catch(() => { });
-  if (!(await isAdmin(ctx.from.id))) return;
-  var tId = ctx.callbackQuery.data.replace("view_task_", "");
-  var task = await Task.findOne({ taskId: tId }).lean();
-  if (!task) return;
-  var bodyText = "Task ID: " + task.taskId + "\nName: " + task.title + "\nReward: " + RUPEE + task.reward + "\nLink: " + task.link + "\nType: " + (task.taskType || "photo") + "\nAlert Channel: " + (task.alertChannel || "Not Set") + "\nStatus: " + (task.isActive !== false ? "🟢 ON" : "🔴 OFF") + "\nCompleted: " + task.completedUsers.length + " users";
+async function renderTaskDetails(ctx, taskId) {
+  var task = await Task.findOne({ taskId: taskId }).lean();
+  if (!task) return ctx.answerCallbackQuery({ text: "Task not found", show_alert: true }).catch(() => { });
+  var autoRefer = task.verifyMode === "auto_refer";
+  var bodyText = "Task ID: <code>" + escapeHtml(task.taskId) + "</code>\nTitle: " + escapeHtml(task.title || "Untitled") + "\nReward: " + RUPEE + Number(task.reward || 0).toFixed(2) + "\nLink: " + escapeHtml(task.link || "Not Set") + "\nMode: " + (autoRefer ? "🤖 Auto Refer Verify" : "📸 Screenshot Proof") + "\nTask Type: " + escapeHtml(task.taskType || "photo") + "\nAlert Channel: " + escapeHtml(task.alertChannel || "Not Set") + "\nStatus: " + (task.isActive !== false ? "🟢 Active" : "🔴 Inactive") + "\nCompleted: " + ((task.completedUsers || []).length) + " users";
+  if (task.description) bodyText += "\nDescription: " + escapeHtml(task.description);
   if (task.expiresAt) bodyText += "\nExpires: " + formatDateTime(task.expiresAt);
   var kb = new InlineKeyboard()
     .row({ text: "Edit Title", callback_data: "task_edit_title_" + task.taskId, style: "primary" })
     .row({ text: "Edit Reward", callback_data: "task_edit_reward_" + task.taskId, style: "primary" })
     .row({ text: "Edit Link", callback_data: "task_edit_link_" + task.taskId, style: "primary" })
-    .row({ text: "Edit Alert Channel", callback_data: "task_edit_channel_" + task.taskId, style: "primary" })
-    .row({ text: "Type: " + (task.taskType || "photo").toUpperCase(), callback_data: "task_edit_type_" + task.taskId, style: "primary" })
-    .row({ text: "Delete Task", callback_data: "del_task_" + task.taskId, style: "danger" })
-    .row({ text: "Back", callback_data: "adm_tasks_manager", style: "primary" });
-  await ctx.editMessageText("<b>Task Details</b>\n\n<blockquote>" + bodyText + "</blockquote>", { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
+    .row({ text: "Edit Description", callback_data: "task_edit_desc_" + task.taskId, style: "primary" });
+  if (!autoRefer) {
+    kb.row({ text: "Edit Alert Channel", callback_data: "task_edit_channel_" + task.taskId, style: "primary" })
+      .row({ text: "Type: " + (task.taskType || "photo").toUpperCase(), callback_data: "task_edit_type_" + task.taskId, style: "primary" });
+  } else {
+    var stats = await Promise.all([
+      TaskSubmission.countDocuments({ taskId: task.taskId }),
+      TaskSubmission.countDocuments({ taskId: task.taskId, status: "Approved" }),
+      TaskSubmission.countDocuments({ taskId: task.taskId, status: "Rejected" }),
+      TaskSubmission.countDocuments({ taskId: task.taskId, status: "Pending" })
+    ]);
+    var totalPaid = stats[1] * (Number(task.reward) || 0);
+    bodyText += "\n\n📊 <b>SUBMISSION STATS</b>\nTotal: " + stats[0] + " · Approved: " + stats[1] + " · Rejected: " + stats[2] + " · Pending: " + stats[3] + "\nTotal paid: " + RUPEE + totalPaid.toFixed(2);
+    kb.row({ text: "⚙️ Auto Refer Settings", callback_data: "auto_refer_settings_" + task.taskId, style: "success" });
+  }
+  kb.row({ text: "Delete Task", callback_data: "del_task_" + task.taskId, style: "danger" })
+    .row({ text: "Back", callback_data: autoRefer ? "tasks_mode_auto_refer" : "tasks_mode_screenshot", style: "primary" });
+  var message = "<b>Task Details & Statistics</b>\n\n<blockquote>" + bodyText + "</blockquote>";
+  if (ctx.callbackQuery) await ctx.editMessageText(message, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
+  else await ctx.reply(message, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
+}
+
+bot.callbackQuery(/^view_task_/, async (ctx) => {
+  await ctx.answerCallbackQuery().catch(() => { });
+  if (!(await isAdmin(ctx.from.id))) return;
+  await renderTaskDetails(ctx, ctx.callbackQuery.data.replace("view_task_", ""));
+});
+
+bot.callbackQuery(/^edit_task_/, async (ctx) => {
+  await ctx.answerCallbackQuery().catch(() => { });
+  if (!(await isAdmin(ctx.from.id))) return;
+  await renderTaskDetails(ctx, ctx.callbackQuery.data.replace("edit_task_", ""));
+});
+
+async function renderAutoReferSettings(ctx, taskId) {
+  var task = await Task.findOne({ taskId: taskId }).lean();
+  if (!task || task.verifyMode !== "auto_refer") return ctx.answerCallbackQuery({ text: "Auto Refer task not found", show_alert: true }).catch(() => { });
+  var targetBot = task.targetBot ? "@" + escapeHtml(String(task.targetBot).replace(/^@+/, "")) : "Not Set";
+  var accountDisplay = await isOwner(ctx.from.id) ? (task.telegramAccount || "No active account added") : (task.telegramAccount ? "Configured by the owner" : "No active account added");
+  var body = "🆔 TASK: <code>" + escapeHtml(task.taskId) + "</code> — " + escapeHtml(task.title || "Untitled") + "\n⚡ VERIFY MODE: 🤖 Auto Refer Verify\n🤖 TARGET BOT: " + targetBot + "\n👤 TELEGRAM ACCOUNT: " + escapeHtml(accountDisplay) + "\n🔤 KEYWORD FILTER: " + escapeHtml(formatTaskKeywords(task.keywords));
+  var kb = new InlineKeyboard()
+    .row({ text: "📸 Switch to Screenshot Proof", callback_data: "switch_screenshot_" + taskId, style: "primary" })
+    .row({ text: "🤖 Set Target Bot", callback_data: "ar_edit_target_" + taskId, style: "primary" })
+    .row({ text: "🔤 Set Keywords", callback_data: "ar_edit_keywords_" + taskId, style: "primary" });
+  if (await isOwner(ctx.from.id)) {
+    kb.row({ text: "👤 Select Telegram Account", callback_data: "ar_select_account_" + taskId, style: "primary" })
+      .row({ text: "👤 Manage Accounts", callback_data: "manage_tg_accounts_" + taskId, style: "primary" });
+  }
+  kb.row({ text: "🔙 Back to Task", callback_data: "view_task_" + taskId, style: "primary" });
+  await ctx.editMessageText("<b>🤖 Auto Refer Verify Settings</b>\n\n<blockquote>" + body + "</blockquote>", { parse_mode: "HTML", reply_markup: kb }).catch(() => { });
+}
+
+async function renderTaskAccountPicker(ctx, taskId, isDraft) {
+  if (!(await isOwner(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Only the bot owner can manage linked Telegram accounts", show_alert: true }).catch(() => { });
+  var accounts = await LinkedTelegramAccount.find({ adminId: MAIN_OWNER_ID, isHidden: { $ne: true } }).sort({ createdAt: -1 }).limit(20).lean();
+  var kb = new InlineKeyboard();
+  accounts.forEach(function(account) {
+    var label = linkedTaskAccountLabel(account).slice(0, 60);
+    var accountId = String(account._id);
+    kb.row({ text: "👤 " + label, callback_data: (isDraft ? "ar_pickdraft_" : "ar_pick_" + taskId + "_") + accountId, style: "primary" });
+  });
+  kb.row({ text: "Clear selected account", callback_data: isDraft ? "ar_pickdraft_none" : "ar_pick_" + taskId + "_none", style: "danger" });
+  kb.row({ text: "Back", callback_data: isDraft ? "task_create_start" : "auto_refer_settings_" + taskId, style: "primary" });
+  var text = accounts.length ? "<b>Select a Linked Telegram Account</b>\n\nOnly visible owner-linked accounts are listed." : "<b>No visible linked Telegram accounts</b>\n\nThe owner can link or unhide an account in Account Manager.";
+  await ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: kb }).catch(() => { });
+}
+
+bot.callbackQuery(/^auto_refer_settings_/, async (ctx) => {
+  await ctx.answerCallbackQuery().catch(() => { });
+  if (!(await isAdmin(ctx.from.id))) return;
+  await renderAutoReferSettings(ctx, ctx.callbackQuery.data.replace("auto_refer_settings_", ""));
+});
+
+bot.callbackQuery(/^switch_screenshot_/, async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  var taskId = ctx.callbackQuery.data.replace("switch_screenshot_", "");
+  await Task.updateOne({ taskId: taskId }, { $set: { verifyMode: "screenshot", taskType: "photo" } });
+  await ctx.answerCallbackQuery({ text: "Switched to Screenshot Proof" }).catch(() => { });
+  await renderTaskDetails(ctx, taskId);
+});
+
+bot.callbackQuery(/^ar_edit_target_/, async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  var taskId = ctx.callbackQuery.data.replace("ar_edit_target_", "");
+  userState[ctx.from.id] = "AUTO_REFER_SET_TARGET_" + taskId;
+  await ctx.answerCallbackQuery().catch(() => { });
+  await ctx.editMessageText("Send the target bot username or t.me link.\n\nExample: <code>@target_bot</code>", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "auto_refer_settings_" + taskId, style: "primary" }]] } }).catch(() => { });
+});
+
+bot.callbackQuery(/^ar_edit_keywords_/, async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  var taskId = ctx.callbackQuery.data.replace("ar_edit_keywords_", "");
+  userState[ctx.from.id] = "AUTO_REFER_SET_KEYWORDS_" + taskId;
+  await ctx.answerCallbackQuery().catch(() => { });
+  await ctx.editMessageText("Send comma-separated keywords. Send <code>-</code> to clear the filter.\n\nExample: approved, joined, verified", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "auto_refer_settings_" + taskId, style: "primary" }]] } }).catch(() => { });
+});
+
+bot.callbackQuery("ar_draft_target", async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  var draft = global.taskCreation && global.taskCreation[ctx.from.id];
+  if (!draft || draft.verifyMode !== "auto_refer") return ctx.answerCallbackQuery({ text: "Draft expired", show_alert: true }).catch(() => { });
+  userState[ctx.from.id] = "AUTO_REFER_DRAFT_TARGET";
+  await ctx.answerCallbackQuery().catch(() => { });
+  await ctx.editMessageText("Send the target bot username or t.me link.\n\nExample: <code>@target_bot</code>", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "task_create_start", style: "primary" }]] } }).catch(() => { });
+});
+
+bot.callbackQuery("ar_draft_keywords", async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  var draft = global.taskCreation && global.taskCreation[ctx.from.id];
+  if (!draft || draft.verifyMode !== "auto_refer") return ctx.answerCallbackQuery({ text: "Draft expired", show_alert: true }).catch(() => { });
+  userState[ctx.from.id] = "AUTO_REFER_DRAFT_KEYWORDS";
+  await ctx.answerCallbackQuery().catch(() => { });
+  await ctx.editMessageText("Send comma-separated keywords. Send <code>-</code> to clear the filter.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "task_create_start", style: "primary" }]] } }).catch(() => { });
+});
+
+bot.callbackQuery("ar_draft_select_account", async (ctx) => {
+  if (!(await isOwner(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Only the owner can select linked Telegram accounts", show_alert: true }).catch(() => { });
+  await ctx.answerCallbackQuery().catch(() => { });
+  var draft = global.taskCreation && global.taskCreation[ctx.from.id];
+  if (!draft || draft.verifyMode !== "auto_refer") return ctx.answerCallbackQuery({ text: "Draft expired", show_alert: true }).catch(() => { });
+  await renderTaskAccountPicker(ctx, draft.taskId, true);
+});
+
+bot.callbackQuery(/^ar_pickdraft_/, async (ctx) => {
+  if (!(await isOwner(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Owner only", show_alert: true }).catch(() => { });
+  var draft = global.taskCreation && global.taskCreation[ctx.from.id];
+  if (!draft || draft.verifyMode !== "auto_refer") return ctx.answerCallbackQuery({ text: "Draft expired", show_alert: true }).catch(() => { });
+  var accountId = ctx.callbackQuery.data.replace("ar_pickdraft_", "");
+  if (accountId === "none") {
+    draft.telegramAccountId = "";
+    draft.telegramAccount = "";
+  } else {
+    if (!/^[a-f0-9]{24}$/i.test(accountId)) return ctx.answerCallbackQuery({ text: "Invalid account", show_alert: true }).catch(() => { });
+    var account = await LinkedTelegramAccount.findOne({ _id: accountId, adminId: MAIN_OWNER_ID, isHidden: { $ne: true } }).lean();
+    if (!account) return ctx.answerCallbackQuery({ text: "Account unavailable", show_alert: true }).catch(() => { });
+    draft.telegramAccountId = String(account._id);
+    draft.telegramAccount = linkedTaskAccountLabel(account);
+  }
+  await ctx.answerCallbackQuery({ text: "Account selection saved" }).catch(() => { });
+  await renderCreateTaskPanel(ctx);
+});
+
+bot.callbackQuery(/^ar_select_account_/, async (ctx) => {
+  if (!(await isOwner(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Only the owner can select linked Telegram accounts", show_alert: true }).catch(() => { });
+  var taskId = ctx.callbackQuery.data.replace("ar_select_account_", "");
+  await ctx.answerCallbackQuery().catch(() => { });
+  await renderTaskAccountPicker(ctx, taskId, false);
+});
+
+bot.callbackQuery(/^ar_pick_/, async (ctx) => {
+  if (!(await isOwner(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Owner only", show_alert: true }).catch(() => { });
+  var match = ctx.callbackQuery.data.match(/^ar_pick_(.+)_(none|[a-f0-9]{24})$/i);
+  if (!match) return ctx.answerCallbackQuery({ text: "Invalid account selection", show_alert: true }).catch(() => { });
+  var taskId = match[1], accountId = match[2];
+  var update = { telegramAccountId: "", telegramAccount: "" };
+  if (accountId !== "none") {
+    var account = await LinkedTelegramAccount.findOne({ _id: accountId, adminId: MAIN_OWNER_ID, isHidden: { $ne: true } }).lean();
+    if (!account) return ctx.answerCallbackQuery({ text: "Account unavailable", show_alert: true }).catch(() => { });
+    update.telegramAccountId = String(account._id);
+    update.telegramAccount = linkedTaskAccountLabel(account);
+  }
+  var result = await Task.findOneAndUpdate({ taskId: taskId, verifyMode: "auto_refer" }, { $set: update }, { new: true }).lean();
+  if (!result) return ctx.answerCallbackQuery({ text: "Auto Refer task not found", show_alert: true }).catch(() => { });
+  await ctx.answerCallbackQuery({ text: "Telegram account updated" }).catch(() => { });
+  await renderAutoReferSettings(ctx, taskId);
+});
+
+bot.callbackQuery(/^manage_tg_accounts(?:_|$)/, async (ctx) => {
+  if (!(await isOwner(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Owner only", show_alert: true }).catch(() => { });
+  if (!ctx.chat || ctx.chat.type !== "private") return ctx.answerCallbackQuery({ text: "Open this option from the bot's private chat", show_alert: true }).catch(() => { });
+  await ctx.answerCallbackQuery().catch(() => { });
+  var miniAppUrl = await getMiniAppUrl();
+  if (!miniAppUrl || miniAppUrl.indexOf("https://") !== 0) {
+    return ctx.editMessageText("Telegram Account Manager needs a configured HTTPS Mini App URL.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "tasks_mode_auto_refer", style: "primary" }]] } }).catch(() => { });
+  }
+  var url = miniAppUrl.replace(/\/+$/, "") + "/admin?tab=tgaccounts";
+  await ctx.editMessageText("<b>Owner Account Manager</b>\n\nManage phone-linked Telegram accounts and visibility from the secure Mini App.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Open Account Manager", web_app: { url: url } }], [{ text: "Back to Auto Refer Tasks", callback_data: "tasks_mode_auto_refer", style: "primary" }]] } }).catch(() => { });
 });
 
 bot.callbackQuery(/^del_task_/, async (ctx) => {
   if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
   var tId = ctx.callbackQuery.data.replace("del_task_", "");
   var task = await Task.findOne({ taskId: tId }).lean();
-  if (!task) { await ctx.answerCallbackQuery({ text: "Already deleted", show_alert: true }).catch(() => { }); return renderTaskManager(ctx); }
+  if (!task) { await ctx.answerCallbackQuery({ text: "Already deleted", show_alert: true }).catch(() => { }); return renderTaskModeSelection(ctx); }
+  var listMode = task.verifyMode === "auto_refer" ? "auto_refer" : "screenshot";
   await Task.deleteOne({ taskId: tId });
   await logAdminAction(ctx.from.id, ctx.from.first_name || "Admin", "Task Deleted", task.title + " (" + task.taskId + ")", 0, null);
   await ctx.answerCallbackQuery({ text: "🗑️ Task Deleted!" }).catch(() => { });
-  await renderTaskManager(ctx);
+  await renderTaskManager(ctx, listMode);
 });
 
 bot.callbackQuery(/^toggle_task_/, async (ctx) => {
@@ -2245,7 +2554,7 @@ bot.callbackQuery(/^toggle_task_/, async (ctx) => {
   task.isActive = task.isActive === false ? true : false;
   await task.save();
   await ctx.answerCallbackQuery({ text: task.isActive ? "Activated" : "Deactivated" }).catch(() => { });
-  await renderTaskManager(ctx);
+  await renderTaskManager(ctx, task.verifyMode === "auto_refer" ? "auto_refer" : "screenshot");
 });
 
 bot.callbackQuery(/^task_edit_title_/, async (ctx) => {
@@ -2272,6 +2581,14 @@ bot.callbackQuery(/^task_edit_link_/, async (ctx) => {
   await ctx.editMessageText("📝 Send new link:", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "view_task_" + tId, style: "danger" }]] } }).catch(() => { });
 });
 
+bot.callbackQuery(/^task_edit_desc_/, async (ctx) => {
+  ctx.answerCallbackQuery().catch(() => { });
+  if (!(await isAdmin(ctx.from.id))) return;
+  var taskId = ctx.callbackQuery.data.replace("task_edit_desc_", "");
+  userState[ctx.from.id] = "TASK_EDIT_DESC_" + taskId;
+  await ctx.editMessageText("📝 Send the updated task description:", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "view_task_" + taskId, style: "primary" }]] } }).catch(() => { });
+});
+
 bot.callbackQuery(/^task_edit_channel_/, async (ctx) => {
   ctx.answerCallbackQuery().catch(() => { });
   if (!(await isAdmin(ctx.from.id))) return;
@@ -2291,13 +2608,29 @@ bot.callbackQuery(/^task_edit_type_/, async (ctx) => {
   await ctx.answerCallbackQuery({ text: newType.toUpperCase() }).catch(() => { });
 });
 
+function createTaskDraft(userId, verifyMode) {
+  var newTaskId = "T" + Date.now().toString().slice(-10);
+  global.taskCreation = global.taskCreation || {};
+  global.taskCreation[userId] = {
+    taskId: newTaskId, title: null, reward: null, link: null, description: null,
+    expiryMinutes: null, verifyMode: verifyMode === "auto_refer" ? "auto_refer" : "screenshot",
+    targetBot: "", keywords: [], telegramAccountId: "", telegramAccount: ""
+  };
+  return newTaskId;
+}
+
 bot.callbackQuery("adm_create_task", async (ctx) => {
   ctx.answerCallbackQuery().catch(() => { });
   if (!(await isAdmin(ctx.from.id))) return;
-  var newTaskId = "T" + Date.now().toString().slice(-10);
-  global.taskCreation = global.taskCreation || {};
-  global.taskCreation[ctx.from.id] = { taskId: newTaskId, title: null, reward: null, link: null, description: null, expiryMinutes: null };
-  await ctx.editMessageText("<b>Task ID Auto-Generated</b>\n\n<code>" + newTaskId + "</code>", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Create Task", callback_data: "task_create_start", style: "success" }], [{ text: "Back", callback_data: "adm_tasks_manager", style: "primary" }]] } }).catch(() => { });
+  var newTaskId = createTaskDraft(ctx.from.id, "screenshot");
+  await ctx.editMessageText("<b>Screenshot Proof Task</b>\n\nTask ID: <code>" + newTaskId + "</code>", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Continue to Create Task", callback_data: "task_create_start", style: "success" }], [{ text: "Back", callback_data: "tasks_mode_screenshot", style: "primary" }]] } }).catch(() => { });
+});
+
+bot.callbackQuery("adm_create_auto_refer_task", async (ctx) => {
+  ctx.answerCallbackQuery().catch(() => { });
+  if (!(await isAdmin(ctx.from.id))) return;
+  var newTaskId = createTaskDraft(ctx.from.id, "auto_refer");
+  await ctx.editMessageText("<b>Auto Refer Verify Task</b>\n\nTask ID: <code>" + newTaskId + "</code>\n\nAdd title, reward, link, target bot, keywords, and an owner-linked Telegram account.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Continue to Create Task", callback_data: "task_create_start", style: "success" }], [{ text: "Back", callback_data: "tasks_mode_auto_refer", style: "primary" }]] } }).catch(() => { });
 });
 
 bot.callbackQuery("task_create_start", async (ctx) => {
@@ -2309,16 +2642,27 @@ bot.callbackQuery("task_create_start", async (ctx) => {
 async function renderCreateTaskPanel(ctx) {
   var temp = global.taskCreation && global.taskCreation[ctx.from.id];
   if (!temp) return ctx.answerCallbackQuery({ text: "Session expired", show_alert: true }).catch(() => { });
-  var bodyText = "Task ID: <code>" + temp.taskId + "</code>\n\nTask Name: " + (temp.title || "Not Set") + "    " + (temp.title ? "✅" : "—") + "\nReward: " + (temp.reward ? RUPEE + temp.reward : "Not Set") + "    " + (temp.reward ? "✅" : "—") + "\nLink: " + (temp.link || "Not Set") + "    " + (temp.link ? "✅" : "—") + "\nDescription: " + (temp.description || "Not Set") + "    " + (temp.description ? "✅" : "—") + "\nTime Limit: " + (temp.expiryMinutes ? formatMinutes(temp.expiryMinutes) : "Not Set") + "    " + (temp.expiryMinutes ? "✅" : "—");
-  var text = "<b>Create New Task</b>\n\n<blockquote>" + bodyText + "</blockquote>";
+  var autoRefer = temp.verifyMode === "auto_refer";
+  var bodyText = "Task ID: <code>" + escapeHtml(temp.taskId) + "</code>\nMode: " + (autoRefer ? "🤖 Auto Refer Verify" : "📸 Screenshot Proof") + "\n\nTask Name: " + escapeHtml(temp.title || "Not Set") + " " + (temp.title ? "✅" : "—") + "\nReward: " + (temp.reward ? RUPEE + temp.reward : "Not Set") + " " + (temp.reward ? "✅" : "—") + "\nLink: " + escapeHtml(temp.link || "Not Set") + " " + (temp.link ? "✅" : "—") + "\nDescription: " + escapeHtml(temp.description || "Not Set") + "\nTime Limit: " + (temp.expiryMinutes ? formatMinutes(temp.expiryMinutes) : "Not Set");
+  var text = "<b>Create New " + (autoRefer ? "Auto Refer" : "Screenshot Proof") + " Task</b>\n\n<blockquote>" + bodyText + "</blockquote>";
   var kb = new InlineKeyboard()
     .row({ text: "Task Name", callback_data: "task_field_name", style: "primary" })
     .row({ text: "Reward", callback_data: "task_field_reward", style: "primary" })
-    .row({ text: "Link", callback_data: "task_field_link", style: "primary" })
-    .row({ text: "Description", callback_data: "task_field_desc", style: "primary" })
-    .row({ text: "Time Limit", callback_data: "task_field_timelimit", style: "primary" })
-    .row({ text: "Generate", callback_data: "task_field_submit", style: "success" })
-    .row({ text: "Back", callback_data: "adm_tasks_manager", style: "primary" });
+    .row({ text: autoRefer ? "Start Bot URL" : "Task Link", callback_data: "task_field_link", style: "primary" })
+    .row({ text: "Description", callback_data: "task_field_desc", style: "primary" });
+  if (autoRefer) {
+    bodyText += "\nTarget Bot: " + escapeHtml(temp.targetBot || "Not Set") + "\nKeywords: " + escapeHtml(formatTaskKeywords(temp.keywords)) + "\nTelegram Account: " + escapeHtml(temp.telegramAccount || "Not selected");
+    text = "<b>Create New Auto Refer Verify Task</b>\n\n<blockquote>" + bodyText + "</blockquote>";
+    kb.row({ text: "🤖 Set Target Bot", callback_data: "ar_draft_target", style: "primary" })
+      .row({ text: "🔤 Set Keywords", callback_data: "ar_draft_keywords", style: "primary" });
+    if (await isOwner(ctx.from.id)) kb.row({ text: "👤 Select Telegram Account", callback_data: "ar_draft_select_account", style: "primary" });
+    else bodyText += "\nTelegram account selection: Bot owner only";
+  } else {
+    kb.row({ text: "Time Limit", callback_data: "task_field_timelimit", style: "primary" });
+  }
+  text = "<b>Create New " + (autoRefer ? "Auto Refer Verify" : "Screenshot Proof") + " Task</b>\n\n<blockquote>" + bodyText + "</blockquote>";
+  kb.row({ text: "Generate", callback_data: "task_field_submit", style: "success" })
+    .row({ text: "Back", callback_data: autoRefer ? "tasks_mode_auto_refer" : "tasks_mode_screenshot", style: "primary" });
   if (ctx.callbackQuery) await ctx.editMessageText(text, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
   else await ctx.reply(text, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
 }
@@ -2391,20 +2735,33 @@ bot.callbackQuery("task_field_submit", async (ctx) => {
   if (!temp.title) missing.push("Task Name");
   if (!temp.reward) missing.push("Reward");
   if (!temp.link) missing.push("Link");
+  if (temp.verifyMode === "auto_refer" && !temp.targetBot) missing.push("Target Bot");
   if (missing.length > 0) return ctx.answerCallbackQuery({ text: "Missing: " + missing.join(", "), show_alert: true }).catch(() => { });
   var alertChannel = await getConfig("default_task_alert_channel", "Not Set");
   var expiresAt = null;
   if (temp.expiryMinutes && temp.expiryMinutes > 0) expiresAt = new Date(Date.now() + temp.expiryMinutes * 60 * 1000);
+  var autoRefer = temp.verifyMode === "auto_refer";
   try {
-    await Task.create({ taskId: temp.taskId, title: temp.title, reward: temp.reward, link: temp.link, description: temp.description || "", taskType: "photo", alertChannel: alertChannel, isActive: true, isComplete: true, completedUsers: [], expiryMinutes: temp.expiryMinutes || 0, expiresAt: expiresAt });
+    await Task.create({
+      taskId: temp.taskId, title: temp.title, reward: temp.reward, link: temp.link,
+      description: temp.description || "", taskType: autoRefer ? "refer" : "photo",
+      verifyMode: autoRefer ? "auto_refer" : "screenshot",
+      targetBot: autoRefer ? temp.targetBot : "", keywords: autoRefer ? (temp.keywords || []) : [],
+      telegramAccountId: autoRefer ? (temp.telegramAccountId || "") : "",
+      telegramAccount: autoRefer ? (temp.telegramAccount || "") : "",
+      button: autoRefer ? { text: "Start Bot", url: temp.link } : null,
+      alertChannel: alertChannel, isActive: true, isComplete: true, completedUsers: [],
+      expiryMinutes: temp.expiryMinutes || 0, expiresAt: expiresAt
+    });
     await logAdminAction(ctx.from.id, ctx.from.first_name || "Admin", "Task Created", temp.title, temp.reward);
     delete global.taskCreation[ctx.from.id];
-    var bodyText = "Task ID: <code>" + temp.taskId + "</code>\nName: " + temp.title + "\nReward: " + RUPEE + temp.reward + "\nLink: " + temp.link + "\n";
-    if (temp.description) bodyText += "Description: " + temp.description + "\n";
+    var bodyText = "Task ID: <code>" + escapeHtml(temp.taskId) + "</code>\nName: " + escapeHtml(temp.title) + "\nReward: " + RUPEE + Number(temp.reward).toFixed(2) + "\nLink: " + escapeHtml(temp.link) + "\nMode: " + (autoRefer ? "🤖 Auto Refer Verify" : "📸 Screenshot Proof") + "\n";
+    if (autoRefer) bodyText += "Target Bot: @" + escapeHtml(temp.targetBot) + "\nKeywords: " + escapeHtml(formatTaskKeywords(temp.keywords)) + "\nTelegram Account: " + escapeHtml(temp.telegramAccount || "No active account added") + "\n";
+    if (temp.description) bodyText += "Description: " + escapeHtml(temp.description) + "\n";
     if (temp.expiryMinutes) bodyText += "Time Limit: " + formatMinutes(temp.expiryMinutes) + "\n";
     else bodyText += "Time Limit: None\n";
-    bodyText += "Alert Channel: " + alertChannel;
-    await ctx.editMessageText("<b>Task Created Successfully</b>\n\n<blockquote>" + bodyText + "</blockquote>", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back to Manage Tasks", callback_data: "adm_tasks_manager", style: "primary" }]] } }).catch(() => { });
+    bodyText += "Alert Channel: " + escapeHtml(alertChannel);
+    await ctx.editMessageText("<b>Task Created Successfully</b>\n\n<blockquote>" + bodyText + "</blockquote>", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Task Details & Settings", callback_data: "view_task_" + temp.taskId, style: "primary" }], [{ text: "Back to Manage Tasks", callback_data: autoRefer ? "tasks_mode_auto_refer" : "tasks_mode_screenshot", style: "primary" }]] } }).catch(() => { });
   } catch (e) { await ctx.reply("Error: " + e.message).catch(() => { }); }
 });
 
@@ -3347,6 +3704,18 @@ async function sendAdminPanel(ctx, edit) {
       rawButtons.push(row);
     }
   }
+  if (ctx.chat && ctx.chat.type === "private" && await isAdmin(ctx.from.id)) {
+    var miniAppUrl = await getMiniAppUrl();
+    if (miniAppUrl && miniAppUrl.indexOf("https://") === 0) {
+      var adminMiniAppUrl = miniAppUrl.replace(/\/+$/, "") + "/admin";
+      // Keep both admin surfaces directly connected. The account manager stays owner-only.
+      rawButtons.unshift([{ text: "🖥 Mini App Admin Panel", web_app: { url: adminMiniAppUrl } }]);
+      if (await isOwner(ctx.from.id)) {
+        var managerUrl = adminMiniAppUrl + "?tab=tgaccounts";
+        rawButtons.unshift([{ text: "📱 Telegram Account Manager", web_app: { url: managerUrl } }]);
+      }
+    }
+  }
   var styledKb = { inline_keyboard: rawButtons };
   if (edit && ctx.callbackQuery) await ctx.editMessageText(panelText, { reply_markup: styledKb, parse_mode: "HTML" }).catch(() => { });
   else await ctx.reply(panelText, { reply_markup: styledKb, parse_mode: "HTML" }).catch(() => { });
@@ -3826,6 +4195,7 @@ async function runBroadcast(adminId, ctx, cacheObj, totalUsers) {
     var allUsers = await User.find({}).lean();
     var total = allUsers.length;
     var sent = 0, failed = 0, processed = 0;
+    var successfulUserIds = [];
     var mode = cacheObj.mode || "direct";
     var modeIcon = mode === "direct" ? "\uD83D\uDE80" : "\uD83D\uDD04";
     var modeText = mode === "direct" ? "DIRECT MODE" : "FORWARD MODE";
@@ -3846,6 +4216,7 @@ async function runBroadcast(adminId, ctx, cacheObj, totalUsers) {
           await sendBroadcastWithButtons(bot, u.userId, cacheObj, inlineKb);
         }
         sent++;
+        successfulUserIds.push(u.userId);
       } catch (e) { failed++; }
       processed++;
       var now = Date.now();
@@ -3864,7 +4235,8 @@ async function runBroadcast(adminId, ctx, cacheObj, totalUsers) {
     var totalTime = (Date.now() - startTime) / 1000;
     var avgSpeed = totalTime > 0 ? total / totalTime : 0;
     var broadcastId = Math.floor(100000 + Math.random() * 900000).toString();
-    await Broadcast.create({ broadcastId: broadcastId, adminId: adminId, adminName: "Admin", messageType: cacheObj.type || "text", content: cacheObj.content || cacheObj.caption || "", fileId: cacheObj.fileId || "", sentCount: sent, failedCount: failed, totalCount: total, timeTaken: parseFloat(totalTime.toFixed(1)), status: failed === 0 ? "Completed" : "Partial" });
+    var broadcastNotificationsStored = await storeMiniAppBroadcastNotifications(successfulUserIds, broadcastId, cacheObj.content || cacheObj.caption || "", cacheObj.type || "text");
+    await Broadcast.create({ broadcastId: broadcastId, adminId: adminId, adminName: "Admin", messageType: cacheObj.type || "text", content: cacheObj.content || cacheObj.caption || "", fileId: cacheObj.fileId || "", sentCount: sent, failedCount: failed, totalCount: total, timeTaken: parseFloat(totalTime.toFixed(1)), status: failed === 0 ? "Completed" : "Partial", notificationsStored: broadcastNotificationsStored });
     if (statusMsg) {
       try {
         await bot.api.editMessageText(adminId, statusMsg.message_id, "\u2705 <b>Broadcast Completed!</b>\n\n\uD83D\uDCE2 <b>Mode:</b> " + modeIcon + " " + modeText + "\n\uD83D\uDC65 <b>Total:</b> " + total + "\n\u2705 <b>Success:</b> " + sent + "\n\u274C <b>Failed:</b> " + failed + "\n\u26A1 <b>Avg Speed:</b> " + avgSpeed.toFixed(1) + " msg/sec\n\u23F1\uFE0F <b>Time:</b> " + totalTime.toFixed(1) + "s", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "\u2B05\uFE0F Back", callback_data: "admin", style: "primary" }]] } });
@@ -3945,6 +4317,12 @@ bot.command("start", async (ctx) => {
       }
     }
     if (user.isBanned) return ctx.reply("You are banned from using this bot.").catch(() => { });
+    var startArgument = String(ctx.match || "").trim().split(/\s+/)[0].toLowerCase();
+    if (startArgument === "adminpanel") {
+      if (!(await isAdmin(userId))) return ctx.reply("Unauthorized.").catch(() => { });
+      await sendAdminPanel(ctx, false);
+      return;
+    }
     var botStatus = await getConfig("bot_status", "active");
     if (botStatus === "maintenance" || botStatus === "disabled") {
       var isAdminUser = await isAdmin(userId);
@@ -4163,7 +4541,9 @@ async function buildWithdrawMenu() {
   var buttons = [];
   var gateways = await Gateway.find({ isActive: true }).sort({ createdAt: 1 }).lean();
   for (var i = 0; i < gateways.length; i++) buttons.push([{ text: gateways[i].name.toUpperCase(), callback_data: "wd_gw_" + gateways[i].name, style: "primary" }]);
-  var autoUpis = await AutoUpi.find({ status: "active" }).sort({ order: 1, createdAt: 1 }).lean();
+  var autoUpis = (await getConfig("auto_upi_enabled", true)) !== false
+    ? await AutoUpi.find({ status: "active" }).sort({ order: 1, createdAt: 1 }).lean()
+    : [];
   for (var j = 0; j < autoUpis.length; j++) buttons.push([{ text: "⚡ " + autoUpis[j].name + " (Auto UPI)", callback_data: "wd_auto_" + autoUpis[j].gatewayId, style: "primary" }]);
   var autoBanks = await AutoBank.find({ status: "active" }).lean();
   for (var k = 0; k < autoBanks.length; k++) buttons.push([{ text: "🏦 " + autoBanks[k].name + " (Auto Bank)", callback_data: "wd_bank_" + autoBanks[k].gatewayId, style: "primary" }]);
@@ -4185,7 +4565,11 @@ bot.callbackQuery("refresh_balance_only", async (ctx) => {
 bot.callbackQuery("back_to_balance", async (ctx) => {
   await ctx.answerCallbackQuery().catch(() => { });
   delete userState[ctx.from.id];
-  try { await sendBalancePage(ctx, true, false); } catch (e) { }
+  try {
+    await sendBalancePage(ctx, true, false);
+    var restoreKb = await buildKeyboardFromLayout(ctx.from.id);
+    await ctx.reply(" ", { reply_markup: restoreKb }).then(function(m) { return ctx.api.deleteMessage(ctx.chat.id, m.message_id).catch(() => { }); }).catch(() => { });
+  } catch (e) { }
 });
 
 bot.callbackQuery("balance_statement", async (ctx) => {
@@ -4335,6 +4719,7 @@ bot.callbackQuery(/^wd_auto_/, async (ctx) => {
   ctx.answerCallbackQuery().catch(() => { });
   var userId = ctx.from.id;
   var gwId = ctx.callbackQuery.data.replace("wd_auto_", "");
+  if ((await getConfig("auto_upi_enabled", true)) === false) return ctx.answerCallbackQuery({ text: "Auto UPI is disabled", show_alert: true }).catch(() => { });
   var gw = await AutoUpi.findOne({ gatewayId: gwId, status: "active" });
   if (!gw) return ctx.answerCallbackQuery({ text: "Not available", show_alert: true }).catch(() => { });
   var user = await getUser(userId);
@@ -4362,6 +4747,7 @@ bot.callbackQuery(/^auto_upi_confirm_/, async (ctx) => {
     var userId = ctx.from.id;
     delete userState[userId];
     var user = await getUser(userId);
+    if ((await getConfig("auto_upi_enabled", true)) === false) return ctx.editMessageText("❌ Auto UPI is disabled", { parse_mode: "HTML" }).catch(() => { });
     var gw = await AutoUpi.findOne({ gatewayId: gwId, status: "active" });
     if (!gw) return ctx.editMessageText("❌ Gateway not available", { parse_mode: "HTML" }).catch(() => { });
     if (user.balance < amount) return ctx.editMessageText("❌ Insufficient balance", { parse_mode: "HTML" }).catch(() => { });
@@ -4848,6 +5234,26 @@ bot.command("admin", async (ctx) => {
   await sendAdminPanel(ctx, false);
 });
 
+async function submitTaskReferValue(ctx, taskId, referValue) {
+  var userId = ctx.from.id;
+  var task = await Task.findOne({ taskId: taskId });
+  if (!task) return ctx.reply("❌ Task not found").catch(() => { });
+  if (task.completedUsers.indexOf(userId) >= 0) return ctx.reply("❌ Already completed!").catch(() => { });
+  if (task.expiresAt && new Date(task.expiresAt) <= new Date()) return ctx.reply("❌ Task expired!").catch(() => { });
+  var cleanValue = String(referValue || "").trim().slice(0, 500);
+  if (!cleanValue) return ctx.reply("❌ Send a referral link, user ID, number, or forward the confirmation message.").catch(() => { });
+  var submissionId = Math.floor(100000 + Math.random() * 900000).toString() + Date.now().toString().slice(-3);
+  var user = await getUser(userId);
+  await TaskSubmission.create({ submissionId: submissionId, userId: userId, userName: user.firstName || "User", taskId: task.taskId, taskTitle: task.title, reward: task.reward, photoFileId: "REFER: " + cleanValue, status: "Pending" });
+  var alertChannel = task.alertChannel && task.alertChannel !== "Not Set" ? task.alertChannel : await getConfig("default_task_alert_channel", "Not Set");
+  if (alertChannel && alertChannel !== "Not Set") {
+    var caption = "<b>NEW TASK SUBMISSION</b>\n\nUser: <a href=\"tg://user?id=" + userId + "\">" + escapeHtml(user.firstName || "User") + " (" + userId + ")</a>\nTask: " + escapeHtml(task.title) + "\nReward: " + RUPEE + task.reward + "\nSubmission: " + escapeHtml(cleanValue) + "\nMode: " + (task.verifyMode === "auto_refer" ? "Auto Refer Verify" : "Refer");
+    var kb = { inline_keyboard: [[{ text: "Approve ✅", callback_data: "task_app_" + submissionId, style: "success" }, { text: "Reject ❌", callback_data: "task_rej_" + submissionId, style: "danger" }]] };
+    await ctx.api.sendMessage(alertChannel, caption, { parse_mode: "HTML", reply_markup: kb }).catch(() => { });
+  }
+  return ctx.reply("Task Submitted!\n\nTask: " + escapeHtml(task.title) + "\nReward: " + RUPEE + task.reward + "\n\nWait for admin approval.", { parse_mode: "HTML", reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
+}
+
 bot.on("message:text", async (ctx, next) => {
   try {
     var text = ctx.message.text.trim();
@@ -4859,11 +5265,23 @@ bot.on("message:text", async (ctx, next) => {
         if (handled) return;
       } catch (err) { console.error("Admin handler error:", err.message); }
     }
+    if (text.toLowerCase() === "back" || text === "⬅️ Back") {
+      delete userState[userId];
+      if (global.quickPayCache) delete global.quickPayCache[userId];
+      await ctx.reply("Back to menu", { reply_markup: await buildKeyboardFromLayout(userId), parse_mode: "HTML" }).catch(() => { });
+      return;
+    }
     if (state) {
       if (text === toSmallCaps("Cancel") || text === "❌ Cancel" || text.toLowerCase() === "cancel") {
         delete userState[userId];
         if (global.quickPayCache) delete global.quickPayCache[userId];
         await ctx.reply("Cancelled", { reply_markup: await buildKeyboardFromLayout(userId), parse_mode: "HTML" }).catch(() => { });
+        return;
+      }
+      if (state.indexOf("TASK_REFER_") === 0) {
+        var referTaskIdText = state.replace("TASK_REFER_", "");
+        delete userState[userId];
+        await submitTaskReferValue(ctx, referTaskIdText, text);
         return;
       }
       if (state === "AWAITING_WITHDRAW_METHOD") {
@@ -5185,7 +5603,7 @@ async function handleAdminTextInput(ctx, text, userId, state) {
       var handledAB = await handleAutoBankInput(ctx, text, userId, state);
       if (handledAB) return true;
     }
-    var adminOnlyPrefixes = ["BROADCAST_WAIT_MSG", "BROADCAST_ADD_BUTTONS", "BROADCAST_TO_CHANNELS", "WAITING_ADMIN_ADD", "WAITING_NEW_OWNER", "WAITING_TAX_PERCENT", "QP_SET_TAX", "BAN_USER_WAIT", "UNBAN_USER_WAIT", "BAN_WALLET_WAIT", "WAITING_FOR_ADD_BAL", "WAITING_FOR_REM_BAL", "WAITING_FOR_TRACKER_ID", "WAITING_FOR_USER_MESSAGE", "TASK_FIELD_NAME", "TASK_FIELD_REWARD", "TASK_FIELD_LINK", "TASK_FIELD_DESC", "TASK_FIELD_CUSTOM_TIME", "TASK_EDIT_TITLE_", "TASK_EDIT_REWARD_", "TASK_EDIT_LINK_", "TASK_EDIT_CHANNEL_", "WAITING_TASK_ALERT_CHANNEL", "TASK_SEARCH", "WAITING_REDEEM_CODES", "WAITING_AMAZON_CODES", "LIVEFUND_WAIT_AMOUNT", "CH_EDIT_LINK_", "SL_EDIT_", "EDIT_WELCOME_TEXT", "EDIT_FOOTER_TEXT", "EDIT_START_TITLE", "EDIT_START_LINK_PREFIX", "EDIT_START_LINK_CLICKABLE", "EDIT_START_URL", "SUPPORT_SET", "GW_WAIT_NAME_V2", "GW_WAIT_URL_V2_", "GW_EDIT_URL_", "GW_MIN_", "GW_MAX_", "GW_PAYOUT_", "ADD_CHANNEL_WAIT", "SET_PAYOUT_CHANNEL", "ADD_SOCIAL_LINK", "ADMWD_MIN_", "ADMWD_MAX_", "UADD_WAIT_", "UREM_WAIT_", "UMSG_WAIT_", "UNKNOWN_CMD_EDIT_TEXT", "KBC_EDIT_NAME_", "APC_EDIT_NAME_", "QP_WHITELIST_ADD", "QP_WHITELIST_REMOVE", "AUTO_UPI_SIMPLE_NAME", "AUTO_UPI_SIMPLE_URL_", "AUTO_UPI_ADVANCED_INPUT", "AUTO_UPI_EDIT_NAME_", "AUTO_UPI_EDIT_URL_", "AUTO_UPI_MIN_", "AUTO_UPI_MAX_", "AUTO_UPI_PAYOUT_"];
+    var adminOnlyPrefixes = ["BROADCAST_WAIT_MSG", "BROADCAST_ADD_BUTTONS", "BROADCAST_TO_CHANNELS", "WAITING_ADMIN_ADD", "WAITING_NEW_OWNER", "WAITING_TAX_PERCENT", "QP_SET_TAX", "BAN_USER_WAIT", "UNBAN_USER_WAIT", "BAN_WALLET_WAIT", "WAITING_FOR_ADD_BAL", "WAITING_FOR_REM_BAL", "WAITING_FOR_TRACKER_ID", "WAITING_FOR_USER_MESSAGE", "TASK_FIELD_NAME", "TASK_FIELD_REWARD", "TASK_FIELD_LINK", "TASK_FIELD_DESC", "TASK_FIELD_CUSTOM_TIME", "AUTO_REFER_DRAFT_TARGET", "AUTO_REFER_DRAFT_KEYWORDS", "AUTO_REFER_SET_TARGET_", "AUTO_REFER_SET_KEYWORDS_", "TASK_EDIT_DESC_", "TASK_EDIT_TITLE_", "TASK_EDIT_REWARD_", "TASK_EDIT_LINK_", "TASK_EDIT_CHANNEL_", "WAITING_TASK_ALERT_CHANNEL", "TASK_SEARCH", "WAITING_REDEEM_CODES", "WAITING_AMAZON_CODES", "LIVEFUND_WAIT_AMOUNT", "CH_EDIT_LINK_", "SL_EDIT_", "EDIT_WELCOME_TEXT", "EDIT_FOOTER_TEXT", "EDIT_START_TITLE", "EDIT_START_LINK_PREFIX", "EDIT_START_LINK_CLICKABLE", "EDIT_START_URL", "SUPPORT_SET", "GW_WAIT_NAME_V2", "GW_WAIT_URL_V2_", "GW_EDIT_URL_", "GW_MIN_", "GW_MAX_", "GW_PAYOUT_", "ADD_CHANNEL_WAIT", "SET_PAYOUT_CHANNEL", "ADD_SOCIAL_LINK", "ADMWD_MIN_", "ADMWD_MAX_", "UADD_WAIT_", "UREM_WAIT_", "UMSG_WAIT_", "UNKNOWN_CMD_EDIT_TEXT", "KBC_EDIT_NAME_", "APC_EDIT_NAME_", "QP_WHITELIST_ADD", "QP_WHITELIST_REMOVE", "AUTO_UPI_SIMPLE_NAME", "AUTO_UPI_SIMPLE_URL_", "AUTO_UPI_ADVANCED_INPUT", "AUTO_UPI_EDIT_NAME_", "AUTO_UPI_EDIT_URL_", "AUTO_UPI_MIN_", "AUTO_UPI_MAX_", "AUTO_UPI_PAYOUT_"];
     var isAdminOnly = adminOnlyPrefixes.some(function(p) { return state === p || (p.slice(-1) === "_" && state.indexOf(p) === 0); });
     if (!isAdminOnly) return false;
     if (state === "BROADCAST_WAIT_MSG") {
@@ -5391,6 +5809,48 @@ async function handleAdminTextInput(ctx, text, userId, state) {
       if (isNaN(tid6)) { await ctx.reply("❌ Invalid User ID!").catch(() => { }); return true; }
       try { await ctx.api.sendMessage(tid6, "📨 <b>Admin Message</b>\n\n" + message, { parse_mode: "HTML" }).catch(() => { }); await ctx.reply("✅ Sent to <code>" + tid6 + "</code>!", { parse_mode: "HTML" }).catch(() => { }); }
       catch (e) { await ctx.reply("❌ Failed: " + e.message).catch(() => { }); }
+      return true;
+    }
+    if (state === "AUTO_REFER_DRAFT_TARGET") {
+      var draftTarget = global.taskCreation && global.taskCreation[userId];
+      if (!draftTarget || draftTarget.verifyMode !== "auto_refer") { delete userState[userId]; await ctx.reply("❌ Draft expired.").catch(() => { }); return true; }
+      var normalizedDraftTarget = normalizeTaskTargetBot(text);
+      if (!normalizedDraftTarget) { await ctx.reply("❌ Invalid bot username. Send @username or a t.me link.").catch(() => { }); return true; }
+      draftTarget.targetBot = normalizedDraftTarget;
+      delete userState[userId];
+      await renderCreateTaskPanel(ctx);
+      return true;
+    }
+    if (state === "AUTO_REFER_DRAFT_KEYWORDS") {
+      var draftKeywords = global.taskCreation && global.taskCreation[userId];
+      if (!draftKeywords || draftKeywords.verifyMode !== "auto_refer") { delete userState[userId]; await ctx.reply("❌ Draft expired.").catch(() => { }); return true; }
+      draftKeywords.keywords = parseTaskKeywords(text);
+      delete userState[userId];
+      await renderCreateTaskPanel(ctx);
+      return true;
+    }
+    if (state.indexOf("AUTO_REFER_SET_TARGET_") === 0) {
+      var targetTaskId = state.replace("AUTO_REFER_SET_TARGET_", "");
+      var normalizedTarget = normalizeTaskTargetBot(text);
+      if (!normalizedTarget) { await ctx.reply("❌ Invalid bot username. Send @username or a t.me link.").catch(() => { }); return true; }
+      await Task.updateOne({ taskId: targetTaskId, verifyMode: "auto_refer" }, { targetBot: normalizedTarget });
+      delete userState[userId];
+      await ctx.reply("✅ Target bot updated to @" + normalizedTarget, { reply_markup: { inline_keyboard: [[{ text: "Back to Auto Refer Settings", callback_data: "auto_refer_settings_" + targetTaskId, style: "primary" }]] } }).catch(() => { });
+      return true;
+    }
+    if (state.indexOf("AUTO_REFER_SET_KEYWORDS_") === 0) {
+      var keywordTaskId = state.replace("AUTO_REFER_SET_KEYWORDS_", "");
+      var parsedKeywords = parseTaskKeywords(text);
+      await Task.updateOne({ taskId: keywordTaskId, verifyMode: "auto_refer" }, { keywords: parsedKeywords });
+      delete userState[userId];
+      await ctx.reply("✅ Keywords updated: " + escapeHtml(formatTaskKeywords(parsedKeywords)), { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back to Auto Refer Settings", callback_data: "auto_refer_settings_" + keywordTaskId, style: "primary" }]] } }).catch(() => { });
+      return true;
+    }
+    if (state.indexOf("TASK_EDIT_DESC_") === 0) {
+      var descriptionTaskId = state.replace("TASK_EDIT_DESC_", "");
+      await Task.updateOne({ taskId: descriptionTaskId }, { description: text.trim().slice(0, 2000) });
+      delete userState[userId];
+      await ctx.reply("✅ Description updated.", { reply_markup: { inline_keyboard: [[{ text: "Back to Task", callback_data: "view_task_" + descriptionTaskId, style: "primary" }]] } }).catch(() => { });
       return true;
     }
     if (state === "TASK_FIELD_NAME") {
@@ -5830,12 +6290,13 @@ bot.on("message", async (ctx, next) => {
   }
   if (!state || state.indexOf("TASK_REFER_") !== 0) return next();
   var msg2 = ctx.message;
-  var isForwarded2 = msg2.forward_origin || msg2.forward_from || msg2.forward_from_chat || msg2.forward_sender_name;
-  if (!isForwarded2) return next();
   var taskId = state.replace("TASK_REFER_", "");
-  delete userState[userId];
   var task = await Task.findOne({ taskId: taskId });
-  if (!task) return ctx.reply("❌ Task not found").catch(() => { });
+  if (!task) { delete userState[userId]; return ctx.reply("❌ Task not found").catch(() => { }); }
+  var isForwarded2 = msg2.forward_origin || msg2.forward_from || msg2.forward_from_chat || msg2.forward_sender_name;
+  var typedAutoRefer = task.verifyMode === "auto_refer" && typeof msg2.text === "string" && msg2.text.trim().length > 0;
+  if (!isForwarded2 && !typedAutoRefer) return next();
+  delete userState[userId];
   if (task.completedUsers.indexOf(userId) >= 0) return ctx.reply("❌ Already completed!").catch(() => { });
   if (task.expiresAt && new Date(task.expiresAt) <= new Date()) return ctx.reply("❌ Task expired!").catch(() => { });
   var referValue = "";
@@ -5846,6 +6307,7 @@ bot.on("message", async (ctx, next) => {
   } else if (msg2.forward_from_chat) referValue = "Channel: " + (msg2.forward_from_chat.title || msg2.forward_from_chat.username || msg2.forward_from_chat.id);
   else if (msg2.forward_from) referValue = "User: " + (msg2.forward_from.first_name || msg2.forward_from.id);
   else if (msg2.forward_sender_name) referValue = "Sender: " + msg2.forward_sender_name;
+  if (typedAutoRefer) referValue = "Auto Refer: " + msg2.text.trim().slice(0, 500);
   if (!referValue) referValue = "Forwarded message";
   var submissionId = Math.floor(100000 + Math.random() * 900000).toString();
   var user = await getUser(userId);
@@ -5872,8 +6334,20 @@ bot.callbackQuery(/^do_task_/, async (ctx) => {
   if (task.completedUsers.indexOf(userId) >= 0) return ctx.answerCallbackQuery({ text: "You have already submitted this task!", show_alert: true }).catch(() => { });
   if (task.expiresAt && new Date(task.expiresAt) <= new Date()) { await ctx.answerCallbackQuery({ text: "Task expired", show_alert: true }).catch(() => { }); return ctx.editMessageText("<b>Task Expired</b>", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "back_to_tasks", style: "primary" }]] } }).catch(() => { }); }
   await ctx.answerCallbackQuery().catch(() => { });
-  var bodyText = "Task Name: " + task.title + "\nReward: " + RUPEE + task.reward + "\nLink: " + task.link;
-  await ctx.editMessageText("<b>Task Details</b>\n\n<blockquote>" + bodyText + "</blockquote>", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Task Link", url: task.link, style: "primary" }], [{ text: "Upload Screenshot", callback_data: "task_upload_" + taskId, style: "primary" }], [{ text: "Send Refer Link / Number", callback_data: "task_refer_" + taskId, style: "primary" }], [{ text: "Back", callback_data: "back_to_tasks", style: "primary" }]] } }).catch(() => { });
+  var autoRefer = task.verifyMode === "auto_refer";
+  var bodyText = "Task Name: " + escapeHtml(task.title) + "\nReward: " + RUPEE + task.reward + "\n" + (autoRefer ? ("Verification: Auto Refer Verify\nTarget Bot: @" + escapeHtml(task.targetBot || "Not Set") + "\nKeywords: " + escapeHtml(formatTaskKeywords(task.keywords))) : ("Link: " + escapeHtml(task.link)));
+  var taskButtons = [];
+  if (autoRefer) {
+    var startUrl = task.button && task.button.url ? task.button.url : task.link;
+    taskButtons.push([{ text: (task.button && task.button.text) || "Start Bot", url: startUrl }]);
+    taskButtons.push([{ text: "Submit Refer Link / ID", callback_data: "task_refer_" + taskId, style: "primary" }]);
+  } else {
+    taskButtons.push([{ text: "Task Link", url: task.link, style: "primary" }]);
+    taskButtons.push([{ text: "Upload Screenshot", callback_data: "task_upload_" + taskId, style: "primary" }]);
+    taskButtons.push([{ text: "Send Refer Link / Number", callback_data: "task_refer_" + taskId, style: "primary" }]);
+  }
+  taskButtons.push([{ text: "Back", callback_data: "back_to_tasks", style: "primary" }]);
+  await ctx.editMessageText("<b>Task Details</b>\n\n<blockquote>" + bodyText + "</blockquote>", { parse_mode: "HTML", reply_markup: { inline_keyboard: taskButtons } }).catch(() => { });
 });
 
 bot.callbackQuery("back_to_tasks", async (ctx) => {
@@ -5897,6 +6371,7 @@ bot.callbackQuery(/^task_upload_/, async (ctx) => {
   var taskId = ctx.callbackQuery.data.replace("task_upload_", "");
   var task = await Task.findOne({ taskId: taskId });
   if (!task) return ctx.answerCallbackQuery({ text: "Task not found", show_alert: true }).catch(() => { });
+  if (task.verifyMode === "auto_refer") return ctx.answerCallbackQuery({ text: "This task uses Auto Refer Verify. Use the referral submission option.", show_alert: true }).catch(() => { });
   if (task.completedUsers.indexOf(userId) >= 0) return ctx.answerCallbackQuery({ text: "Already submitted!", show_alert: true }).catch(() => { });
   await ctx.answerCallbackQuery().catch(() => { });
   userState[userId] = "WAITING_TASK_PHOTO_" + taskId;
@@ -5911,7 +6386,10 @@ bot.callbackQuery(/^task_refer_/, async (ctx) => {
   if (task.completedUsers.indexOf(userId) >= 0) return ctx.answerCallbackQuery({ text: "Already submitted!", show_alert: true }).catch(() => { });
   await ctx.answerCallbackQuery().catch(() => { });
   userState[userId] = "TASK_REFER_" + taskId;
-  await ctx.editMessageText("<b>Send Refer Link / Number</b>\n\nSend refer link OR your 10-digit number:\n\nExamples:\n• https://t.me/yourlink\n• 9876543210\n• (forwarded message)\n\nTask: " + task.title + "\nReward: " + RUPEE + task.reward, { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "canc_task", style: "danger" }]] } }).catch(() => { });
+  var referPrompt = task.verifyMode === "auto_refer"
+    ? "<b>Auto Refer Verify</b>\n\nOpen @" + escapeHtml(task.targetBot || "target bot") + " and complete the task. Then send the referral link, user ID, or number returned by that bot.\n\nKeyword filter: " + escapeHtml(formatTaskKeywords(task.keywords)) + "\n\nTask: " + escapeHtml(task.title) + "\nReward: " + RUPEE + task.reward
+    : "<b>Send Refer Link / Number</b>\n\nSend refer link OR your 10-digit number:\n\nExamples:\n• https://t.me/yourlink\n• 9876543210\n• (forwarded message)\n\nTask: " + escapeHtml(task.title) + "\nReward: " + RUPEE + task.reward;
+  await ctx.editMessageText(referPrompt, { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "canc_task", style: "danger" }]] } }).catch(() => { });
 });
 
 bot.callbackQuery(/^task_app_/, async (ctx) => {
@@ -6022,8 +6500,14 @@ app.get("/miniapp/gift", (req, res) => res.sendFile(path.join(__dirname, "public
 app.get("/miniapp/verify", (req, res) => res.sendFile(path.join(__dirname, "public", "verify.html")));
 app.get("/miniapp/task", (req, res) => res.sendFile(path.join(__dirname, "public", "task.html")));
 app.get("/miniapp/pay", (req, res) => res.sendFile(path.join(__dirname, "public", "pay.html")));
-app.get("/miniapp/profile", (req, res) => res.sendFile(path.join(__dirname, "public", "profile.html")));
-app.get("/miniapp/admin", (req, res) => res.sendFile(path.join(__dirname, "public", "admin.html")));
+app.get("/miniapp/profile", (req, res) => {
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  res.sendFile(path.join(__dirname, "public", "profile.html"));
+});
+app.get("/miniapp/admin", (req, res) => {
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  res.sendFile(path.join(__dirname, "public", "admin.html"));
+});
 app.get("/miniapp/history", (req, res) => res.sendFile(path.join(__dirname, "public", "history.html")));
 
 // ============================================================
@@ -6168,6 +6652,7 @@ async function buildMiniAppSettings(adminView) {
     auto_upi_min: Number(await getConfig("auto_upi_min", 5)) || 5,
     auto_upi_max: Number(await getConfig("auto_upi_max", 200)) || 200,
     auto_upi_id: (await getConfig("auto_upi_id", "")) || "",
+    auto_upi_enabled: (await getConfig("auto_upi_enabled", true)) !== false,
     add_fund_enabled: await getAddFundEnabled(),
     deposit_enabled: await getAddFundEnabled(),
     withdraw_enabled: (await getConfig("withdraw_enabled", true)) !== false,
@@ -6188,7 +6673,7 @@ async function buildMiniAppSettings(adminView) {
   return settings;
 }
 
-var MINIAPP_SETTING_KEYS = ["min_withdraw", "max_withdraw", "tax_percent", "auto_upi_min", "auto_upi_max", "auto_upi_id", "auto_upi_verify", "add_fund_enabled", "deposit_enabled", "deposit_message", "withdraw_enabled", "bot_active", "bot_status", "quick_pay_enabled", "quick_pay_tax_enabled", "quick_pay_tax_percent", "quick_pay_unlimited", "quick_pay_negative_balance", "support_username", "payout_channel", "verification_enabled", "app_logo", "bot_username", "btn_home", "btn_task", "btn_pay", "btn_profile", "force_join_enabled", "new_user_notif", "show_mode", "miniapp_url"];
+var MINIAPP_SETTING_KEYS = ["min_withdraw", "max_withdraw", "tax_percent", "auto_upi_min", "auto_upi_max", "auto_upi_id", "auto_upi_enabled", "auto_upi_verify", "add_fund_enabled", "deposit_enabled", "deposit_message", "withdraw_enabled", "bot_active", "bot_status", "quick_pay_enabled", "quick_pay_tax_enabled", "quick_pay_tax_percent", "quick_pay_unlimited", "quick_pay_negative_balance", "support_username", "payout_channel", "verification_enabled", "app_logo", "bot_username", "btn_home", "btn_task", "btn_pay", "btn_profile", "force_join_enabled", "new_user_notif", "show_mode", "miniapp_url"];
 var MINIAPP_NUMERIC_SETTING_KEYS = ["min_withdraw", "max_withdraw", "tax_percent", "auto_upi_min", "auto_upi_max", "quick_pay_tax_percent"];
 
 async function computeMiniAppWithdrawTax(amount, ws) {
@@ -6205,9 +6690,136 @@ async function computeMiniAppWithdrawTax(amount, ws) {
 }
 
 async function getMiniAppWithdrawLimits(ws) {
-  var minW = ws && Number(ws.minAmount) > 0 ? Number(ws.minAmount) : (Number(await getConfig("min_withdraw", 0)) || 0);
-  var maxW = ws && Number(ws.maxAmount) > 0 ? Number(ws.maxAmount) : (Number(await getConfig("max_withdraw", 0)) || 0);
+  var minW = ws && Number(ws.minAmount) > 0 ? Number(ws.minAmount) : (Number(await getConfig("min_withdraw", 10)) || 10);
+  var maxW = ws && Number(ws.maxAmount) > 0 ? Number(ws.maxAmount) : (Number(await getConfig("max_withdraw", 10000)) || 10000);
   return { minW: minW, maxW: maxW };
+}
+
+async function getMiniAppWithdrawMethods() {
+  if ((await getConfig("withdraw_enabled", true)) === false) return [];
+  var methods = [];
+  var manualSettings = await WithdrawSettings.find({
+    method: { $in: ["upi", "bank", "amazon", "redeem"] },
+    isActive: true
+  }).lean();
+  var manualInfo = {
+    upi: { name: "UPI", icon: "zap", detailsKey: "upi" },
+    bank: { name: "Bank", icon: "landmark", detailsKey: "bank" },
+    amazon: { name: "Amazon Pay", icon: "shopping-bag", detailsKey: "amazon" },
+    redeem: { name: "Redeem Code", icon: "gift", detailsKey: "redeem" }
+  };
+  manualSettings.forEach(function(setting) {
+    var info = manualInfo[setting.method];
+    if (!info) return;
+    methods.push({
+      key: setting.method,
+      kind: "manual",
+      name: info.name,
+      icon: info.icon,
+      detailsKey: info.detailsKey,
+      useGlobalLimits: true,
+      minAmount: Number(setting.minAmount) || 0,
+      maxAmount: Number(setting.maxAmount) || 0
+    });
+  });
+  if ((await getConfig("auto_upi_enabled", true)) !== false) {
+    var autoUpis = await AutoUpi.find({ status: "active" }).sort({ order: 1, createdAt: 1 }).lean();
+    autoUpis.forEach(function(gateway) {
+      methods.push({
+        key: "auto_upi:" + gateway.gatewayId,
+        kind: "auto_upi",
+        gatewayId: gateway.gatewayId,
+        name: gateway.name + " · Auto UPI",
+        icon: "zap",
+        detailsKey: "upi",
+        useGlobalLimits: false,
+        minAmount: Number(gateway.minAmount) || 0,
+        maxAmount: Number(gateway.maxAmount) || 0
+      });
+    });
+  }
+  return methods;
+}
+
+function getMiniAppPaymentDetail(user, detailsKey) {
+  if (detailsKey === "upi") return user.upiId || "Not Set";
+  if (detailsKey === "bank") return (user.bankAccNo && user.bankAccNo !== "Not Set") ? (user.bankAccNo + (user.bankIfsc && user.bankIfsc !== "Not Set" ? " (" + user.bankIfsc + ")" : "")) : "Not Set";
+  if (detailsKey === "wallet") return user.walletNumber || user.walletAccount || "Not Set";
+  if (detailsKey === "amazon") return user.amazonEmail || "Not Set";
+  if (detailsKey === "redeem") return user.redeemCodeAddr || "Not Set";
+  return "Not Set";
+}
+
+async function submitMiniAppAutoUpiWithdrawal(uid, amount, gatewayId) {
+  if ((await getConfig("auto_upi_enabled", true)) === false) return { success: false, error: "Auto UPI withdrawals are currently disabled" };
+  var gateway = await AutoUpi.findOne({ gatewayId: gatewayId, status: "active" }).lean();
+  if (!gateway) return { success: false, error: "Auto UPI gateway is not active" };
+  var user = await User.findOne({ userId: uid });
+  if (!user) return { success: false, error: "User not found" };
+  if (user.isBanned) return { success: false, error: "You are banned from using this bot." };
+  if (!user.upiId || user.upiId === "Not Set") return { success: false, error: "UPI is not linked" };
+  if (Number(gateway.minAmount) > 0 && amount < Number(gateway.minAmount)) return { success: false, error: "Minimum withdrawal is " + RUPEE + gateway.minAmount };
+  if (Number(gateway.maxAmount) > 0 && amount > Number(gateway.maxAmount)) return { success: false, error: "Maximum withdrawal is " + RUPEE + gateway.maxAmount };
+  if (user.balance < amount) return { success: false, error: "Insufficient balance" };
+  var taxAmount = calculateFixedTax(amount, gateway.taxSlabs || []);
+  var payoutAmount = Math.round((amount - taxAmount) * 100) / 100;
+  if (payoutAmount <= 0) return { success: false, error: "Tax must be less than the withdrawal amount" };
+  var oldBalance = user.balance;
+  var debitedUser = await User.findOneAndUpdate(
+    { userId: uid, balance: { $gte: amount } },
+    { $inc: { balance: -amount, withdrawnTotal: amount } },
+    { new: true }
+  ).lean();
+  if (!debitedUser) return { success: false, error: "Insufficient balance" };
+  user = debitedUser;
+  await logBalanceHistory(uid, "Withdrawn via " + gateway.name + " (Auto UPI Mini App)", -amount);
+  var ownerId = null;
+  if (taxAmount > 0) {
+    ownerId = await getConfig("owner_id", MAIN_OWNER_ID);
+    await User.findOneAndUpdate({ userId: ownerId }, { $inc: { balance: taxAmount } });
+    await logBalanceHistory(ownerId, "Auto UPI Tax (" + gateway.name + ")", taxAmount);
+  }
+  var payout;
+  try {
+    payout = await processAutoUpiPayout({ bot: bot, userId: uid, amount: amount, payoutAmount: payoutAmount, gateway: gateway, upiId: user.upiId });
+  } catch (e) {
+    payout = { status: "error", message: e.message };
+  }
+  if (!payout || payout.status !== "success") {
+    await User.findOneAndUpdate({ userId: uid }, { $inc: { balance: amount, withdrawnTotal: -amount } });
+    await logBalanceHistory(uid, "Auto UPI Failed (Refunded)", amount);
+    if (taxAmount > 0 && ownerId) {
+      await User.findOneAndUpdate({ userId: ownerId }, { $inc: { balance: -taxAmount } });
+      await logBalanceHistory(ownerId, "Auto UPI Tax Reversed (" + gateway.name + ")", -taxAmount);
+    }
+    return { success: false, error: (payout && payout.message) || "Auto UPI gateway failed; your balance was refunded" };
+  }
+  user = await User.findOne({ userId: uid }).lean();
+  if (!user) return { success: false, error: "User not found after payout" };
+  var withdrawalId = Math.floor(100000 + Math.random() * 900000).toString();
+  var txnNumber = payout.txnNumber || generateTxnNumber();
+  var approvedCount = await Withdrawal.countDocuments({ userId: uid, status: "Approved" });
+  await Withdrawal.create({
+    withdrawalId: withdrawalId,
+    userId: uid,
+    userWithdrawalCount: approvedCount + 1,
+    amount: amount,
+    method: "AUTO_UPI_" + gateway.name,
+    details: user.upiId,
+    status: "Approved",
+    isGateway: true,
+    gatewayName: gateway.name,
+    gatewayResponse: payout.rawResponse || "",
+    txnNumber: txnNumber,
+    taxAmount: taxAmount,
+    netAmount: payoutAmount,
+    oldBalance: oldBalance,
+    newBalance: user.balance,
+    approvedBy: "Auto UPI",
+    approvedAt: new Date()
+  });
+  await LiveFund.findOneAndUpdate({ key: "main_fund" }, { $inc: { usedFund: amount } }, { upsert: true });
+  return { success: true, withdrawalId: withdrawalId, amount: amount, taxAmount: taxAmount, netAmount: payoutAmount, newBalance: user.balance, status: "Approved", message: "Auto UPI withdrawal completed" };
 }
 
 function getWithdrawDetailsForMethod(user, methodKey) {
@@ -6225,6 +6837,427 @@ function getServerBaseUrl() {
   if (url.indexOf("http") !== 0) url = "https://" + url;
   return url.replace(/\/+$/, "");
 }
+
+// ============================================================
+// 🔐 OWNER-ONLY TELEGRAM ACCOUNT MANAGER
+// ============================================================
+const tgActiveClients = new Map();
+const tgPendingAuth = new Map();
+const tgLoginStatuses = new Map();
+const tgLoginCooldowns = new Map();
+const tgSessionKey = crypto.scryptSync(
+  String(process.env.TG_ACCOUNT_ENCRYPTION_KEY || BOT_TOKEN),
+  `earn-task-bot:tg-account-manager:v1:${MAIN_OWNER_ID}`,
+  32
+);
+
+function encryptTgSecret(value, purpose) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", tgSessionKey, iv);
+  cipher.setAAD(Buffer.from(`tg-account-manager:v1:${MAIN_OWNER_ID}:${purpose}`));
+  const encrypted = Buffer.concat([cipher.update(String(value), "utf8"), cipher.final()]);
+  return ["v1", iv.toString("hex"), cipher.getAuthTag().toString("hex"), encrypted.toString("hex")].join(":");
+}
+
+function decryptTgSecret(payload, purpose) {
+  const parts = String(payload || "").split(":");
+  if (parts.length !== 4 || parts[0] !== "v1" || !/^[a-f0-9]{24}$/i.test(parts[1]) || !/^[a-f0-9]{32}$/i.test(parts[2]) || !/^(?:[a-f0-9]{2})+$/i.test(parts[3])) {
+    throw new Error("Stored Telegram secret is invalid or uses an unsupported encryption version.");
+  }
+  const decipher = crypto.createDecipheriv("aes-256-gcm", tgSessionKey, Buffer.from(parts[1], "hex"));
+  decipher.setAAD(Buffer.from(`tg-account-manager:v1:${MAIN_OWNER_ID}:${purpose}`));
+  decipher.setAuthTag(Buffer.from(parts[2], "hex"));
+  return Buffer.concat([decipher.update(Buffer.from(parts[3], "hex")), decipher.final()]).toString("utf8");
+}
+
+function verifyTgOwnerInitData(initData) {
+  try {
+    if (typeof initData !== "string" || !initData || !BOT_TOKEN) return null;
+    const params = new URLSearchParams(initData);
+    const hash = params.get("hash");
+    if (!hash || !/^[a-f0-9]{64}$/i.test(hash)) return null;
+    params.delete("hash");
+    const authDate = Number(params.get("auth_date"));
+    const now = Math.floor(Date.now() / 1000);
+    if (!Number.isSafeInteger(authDate) || authDate <= 0 || authDate > now + 30 || now - authDate > 86400) return null;
+    const fields = [...params.entries()].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+    const checkString = fields.map(([key, value]) => `${key}=${value}`).join("\n");
+    const secretKey = crypto.createHmac("sha256", "WebAppData").update(BOT_TOKEN).digest();
+    const expected = crypto.createHmac("sha256", secretKey).update(checkString).digest();
+    const received = Buffer.from(hash, "hex");
+    if (received.length !== expected.length || !crypto.timingSafeEqual(received, expected)) return null;
+    const userRaw = params.get("user");
+    if (!userRaw) return null;
+    const user = JSON.parse(userRaw);
+    return user && Number.isSafeInteger(Number(user.id)) ? user : null;
+  } catch (e) { return null; }
+}
+
+function requireTgManagerOwner(req, res, next) {
+  const initData = req.get("x-telegram-init-data") || "";
+  const user = verifyTgOwnerInitData(initData);
+  if (!user) {
+    return res.status(401).json({ ok: false, error: "Owner authentication failed. Open this page inside the owner Telegram account." });
+  }
+  (async () => {
+    try {
+      const configuredOwnerId = Number(await getConfig("owner_id", MAIN_OWNER_ID));
+      const userId = Number(user.id);
+      if (userId !== Number(MAIN_OWNER_ID) && userId !== configuredOwnerId) {
+        return res.status(401).json({ ok: false, error: "Owner authentication failed. Open this page inside the owner Telegram account." });
+      }
+      req.tgOwner = user;
+      next();
+    } catch (e) {
+      console.error("TG owner auth error:", e.message);
+      res.status(503).json({ ok: false, error: "Owner verification is temporarily unavailable." });
+    }
+  })();
+}
+
+async function getAdminTgApi(adminId = MAIN_OWNER_ID) {
+  const row = await TgApiConfig.findOne({ adminId }).lean();
+  if (!row) return null;
+  return { apiId: row.apiId, apiHash: decryptTgSecret(row.apiHashEncrypted, "api-hash") };
+}
+
+async function saveLinkedTgAccount(me, phone, session) {
+  const telegramUserId = String(me.id);
+  const alreadyLinked = await LinkedTelegramAccount.exists({ adminId: MAIN_OWNER_ID, telegramUserId });
+  if (!alreadyLinked && await LinkedTelegramAccount.countDocuments({ adminId: MAIN_OWNER_ID }) >= 20) {
+    throw new Error("The owner account manager supports up to 20 linked Telegram accounts.");
+  }
+  const record = await LinkedTelegramAccount.findOneAndUpdate(
+    { adminId: MAIN_OWNER_ID, telegramUserId },
+    {
+      $set: {
+        phone: String(phone || me.phone || ""),
+        username: String(me.username || ""),
+        firstName: String(me.firstName || ""),
+        sessionEncrypted: encryptTgSecret(session, `session:${telegramUserId}`),
+        updatedAt: new Date()
+      },
+      $setOnInsert: { createdAt: new Date() }
+    },
+    { new: true, upsert: true, setDefaultsOnInsert: true }
+  );
+  return record;
+}
+
+function maskTgPhone(phone) {
+  const raw = String(phone || "");
+  const digits = raw.replace(/\D/g, "");
+  if (!digits) return "phone hidden";
+  return `${raw.startsWith("+") ? "+" : ""}••••••${digits.slice(-4)}`;
+}
+
+function setTgLoginStatus(step, message) {
+  tgLoginStatuses.set(String(MAIN_OWNER_ID), { step, message: String(message || "").slice(0, 240), updatedAt: new Date().toISOString() });
+}
+
+async function disconnectTgClient(client) {
+  if (!client) return;
+  try { await client.disconnect(); } catch (e) { }
+}
+
+async function cancelTgLogin() {
+  const key = String(MAIN_OWNER_ID);
+  const auth = tgPendingAuth.get(key);
+  if (!auth) return false;
+  tgPendingAuth.delete(key);
+  try { if (auth.rejectCode) auth.rejectCode(new Error("CANCELLED")); } catch (e) { }
+  try { if (auth.rejectPassword) auth.rejectPassword(new Error("CANCELLED")); } catch (e) { }
+  try { if (auth.rejectEmailAddress) auth.rejectEmailAddress(new Error("CANCELLED")); } catch (e) { }
+  try { if (auth.rejectEmailVerification) auth.rejectEmailVerification(new Error("CANCELLED")); } catch (e) { }
+  await disconnectTgClient(auth.client);
+  setTgLoginStatus("idle", "Login cancelled.");
+  return true;
+}
+
+app.get("/api/tg/state", requireTgManagerOwner, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    const [apiRow, rows] = await Promise.all([
+      TgApiConfig.findOne({ adminId: MAIN_OWNER_ID }).lean(),
+LinkedTelegramAccount.find({ adminId: MAIN_OWNER_ID }).sort({ createdAt: -1 }).limit(20).lean()
+    ]);
+    const status = tgLoginStatuses.get(String(MAIN_OWNER_ID)) || { step: "idle", message: "Ready." };
+    res.json({
+      ok: true,
+      apiConfig: apiRow ? { apiId: apiRow.apiId, apiHashConfigured: !!apiRow.apiHashEncrypted } : null,
+      login: status,
+      accounts: rows.map(row => ({
+        _id: String(row._id),
+        username: row.username,
+        firstName: row.firstName,
+        phone: maskTgPhone(row.phone),
+        active: tgActiveClients.has(String(row._id)),
+        hidden: !!row.isHidden,
+        createdAt: row.createdAt
+      }))
+    });
+  } catch (e) {
+    console.error("TG account state error:", e.message);
+    res.status(500).json({ ok: false, error: "Could not load Telegram account manager state." });
+  }
+});
+
+app.post("/api/tg/api", requireTgManagerOwner, async (req, res) => {
+  try {
+    const apiId = Number(req.body && req.body.apiId);
+    const apiHash = String(req.body && req.body.apiHash || "").trim();
+    if (!Number.isSafeInteger(apiId) || apiId < 1000 || apiId > 2147483647) {
+      return res.status(400).json({ ok: false, error: "Enter a valid Telegram API ID." });
+    }
+    if (apiHash && !/^[a-f0-9]{32}$/i.test(apiHash)) {
+      return res.status(400).json({ ok: false, error: "Telegram API Hash must be 32 hexadecimal characters." });
+    }
+    const current = await TgApiConfig.findOne({ adminId: MAIN_OWNER_ID }).lean();
+    if (!apiHash && !current) return res.status(400).json({ ok: false, error: "Enter your Telegram API Hash." });
+    if (tgPendingAuth.has(String(MAIN_OWNER_ID))) return res.status(409).json({ ok: false, error: "Cancel the current login before changing API credentials." });
+    const update = { apiId, updatedAt: new Date() };
+    if (apiHash) update.apiHashEncrypted = encryptTgSecret(apiHash, "api-hash");
+    await TgApiConfig.findOneAndUpdate(
+      { adminId: MAIN_OWNER_ID },
+      { $set: update },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+    res.json({ ok: true, apiConfig: { apiId, apiHashConfigured: true } });
+  } catch (e) {
+    console.error("TG API config save error:", e.message);
+    res.status(500).json({ ok: false, error: "Could not save Telegram API credentials." });
+  }
+});
+
+app.get("/api/tg/login/status", requireTgManagerOwner, (req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.json({ ok: true, ...(tgLoginStatuses.get(String(MAIN_OWNER_ID)) || { step: "idle", message: "Ready." }) });
+});
+
+app.post("/api/tg/login/start", requireTgManagerOwner, async (req, res) => {
+  const ownerKey = String(MAIN_OWNER_ID);
+  const phone = String(req.body && req.body.phone || "").trim();
+  if (!/^\+[1-9]\d{6,14}$/.test(phone)) return res.status(400).json({ ok: false, error: "Enter a phone number in international format, such as +919876543210." });
+  if (tgPendingAuth.has(ownerKey)) return res.status(409).json({ ok: false, error: "A login is already in progress. Continue it or cancel it first." });
+  const lastStart = tgLoginCooldowns.get(ownerKey) || 0;
+  if (Date.now() - lastStart < 30000) return res.status(429).json({ ok: false, error: "Please wait 30 seconds before requesting another login code." });
+
+  let apiConfig;
+  try { apiConfig = await getAdminTgApi(); }
+  catch (e) { return res.status(500).json({ ok: false, error: "Saved API credentials could not be decrypted. Check TG_ACCOUNT_ENCRYPTION_KEY." }); }
+  if (!apiConfig) return res.status(400).json({ ok: false, error: "Save your Telegram API ID and Hash first." });
+
+  const client = new TelegramClient(new StringSession(""), apiConfig.apiId, apiConfig.apiHash, { connectionRetries: 5 });
+  const auth = { client, phone, resolveCode: null, rejectCode: null, resolvePassword: null, rejectPassword: null, resolveEmailAddress: null, rejectEmailAddress: null, resolveEmailVerification: null, rejectEmailVerification: null, codeAttempts: 0, passwordAttempts: 0, emailAttempts: 0 };
+  tgPendingAuth.set(ownerKey, auth);
+  tgLoginCooldowns.set(ownerKey, Date.now());
+  setTgLoginStatus("starting_login", "Requesting a Telegram login code…");
+
+  (async () => {
+    try {
+      await client.start({
+        phoneNumber: async () => phone,
+        phoneCode: async () => {
+          setTgLoginStatus("waiting_otp", "Telegram sent a login code. Enter it below.");
+          return new Promise((resolve, reject) => { auth.resolveCode = resolve; auth.rejectCode = reject; });
+        },
+        password: async () => {
+          setTgLoginStatus("waiting_2fa", "This account requires its Telegram 2-Step Verification password.");
+          return new Promise((resolve, reject) => { auth.resolvePassword = resolve; auth.rejectPassword = reject; });
+        },
+        emailAddress: async () => {
+          setTgLoginStatus("waiting_email_address", "Telegram requires an email address to continue login.");
+          return new Promise((resolve, reject) => { auth.resolveEmailAddress = resolve; auth.rejectEmailAddress = reject; });
+        },
+        emailVerification: async () => {
+          setTgLoginStatus("waiting_email_code", "Enter the verification code sent to your email.");
+          return new Promise((resolve, reject) => { auth.resolveEmailVerification = resolve; auth.rejectEmailVerification = reject; });
+        },
+        onError: async err => {
+          const message = String(err && (err.errorMessage || err.message) || "Telegram login failed");
+          setTgLoginStatus("starting_login", `Telegram connection: ${message}`);
+          return true;
+        }
+      });
+      const me = await client.getMe();
+      if (!me || !me.id) throw new Error("Telegram did not return an authorized account.");
+      const record = await saveLinkedTgAccount(me, phone, client.session.save());
+      const accountKey = String(record._id);
+      const previous = tgActiveClients.get(accountKey);
+      if (previous && previous !== client) await disconnectTgClient(previous);
+      tgActiveClients.set(accountKey, client);
+      tgPendingAuth.delete(ownerKey);
+      setTgLoginStatus("done", `Connected: ${me.username ? "@" + me.username : (me.firstName || "Telegram account")}`);
+    } catch (err) {
+      if (tgPendingAuth.get(ownerKey) === auth) tgPendingAuth.delete(ownerKey);
+      await disconnectTgClient(client);
+      const cancelled = err && err.message === "CANCELLED";
+      if (!cancelled) {
+        const message = String(err && (err.errorMessage || err.message) || "Telegram login failed").slice(0, 200);
+        console.error("TG login error:", message);
+        setTgLoginStatus("error", message);
+      }
+    }
+  })();
+  res.json({ ok: true, message: "Login started. Check Telegram for the login code." });
+});
+
+app.post("/api/tg/login/otp", requireTgManagerOwner, async (req, res) => {
+  const auth = tgPendingAuth.get(String(MAIN_OWNER_ID));
+  const code = String(req.body && req.body.code || "").replace(/\s+/g, "");
+  if (!auth || !auth.resolveCode) return res.status(400).json({ ok: false, error: "There is no waiting Telegram code request." });
+  if (!/^[A-Za-z0-9-]{3,16}$/.test(code)) return res.status(400).json({ ok: false, error: "Enter the login code exactly as Telegram sent it." });
+  if (++auth.codeAttempts > 5) {
+    await cancelTgLogin();
+    return res.status(429).json({ ok: false, error: "Too many code attempts. Start the login again." });
+  }
+  const resolve = auth.resolveCode;
+  auth.resolveCode = null;
+  auth.rejectCode = null;
+  resolve(code);
+  setTgLoginStatus("verifying_otp", "Verifying login code…");
+  res.json({ ok: true });
+});
+
+app.post("/api/tg/login/2fa", requireTgManagerOwner, async (req, res) => {
+  const auth = tgPendingAuth.get(String(MAIN_OWNER_ID));
+  const password = String(req.body && req.body.password || "");
+  if (!auth || !auth.resolvePassword) return res.status(400).json({ ok: false, error: "There is no waiting 2-Step Verification request." });
+  if (!password || password.length > 256) return res.status(400).json({ ok: false, error: "Enter your Telegram 2-Step Verification password." });
+  if (++auth.passwordAttempts > 5) {
+    await cancelTgLogin();
+    return res.status(429).json({ ok: false, error: "Too many password attempts. Start the login again." });
+  }
+  const resolve = auth.resolvePassword;
+  auth.resolvePassword = null;
+  auth.rejectPassword = null;
+  resolve(password);
+  setTgLoginStatus("verifying_2fa", "Verifying 2-Step Verification…");
+  res.json({ ok: true });
+});
+
+app.post("/api/tg/login/email-address", requireTgManagerOwner, (req, res) => {
+  const auth = tgPendingAuth.get(String(MAIN_OWNER_ID));
+  const email = String(req.body && req.body.email || "").trim();
+  if (!auth || !auth.resolveEmailAddress) return res.status(400).json({ ok: false, error: "There is no waiting email-address request." });
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ ok: false, error: "Enter a valid email address." });
+  const resolve = auth.resolveEmailAddress;
+  auth.resolveEmailAddress = null;
+  auth.rejectEmailAddress = null;
+  resolve(email);
+  setTgLoginStatus("verifying_email", "Submitting email address…");
+  res.json({ ok: true });
+});
+
+app.post("/api/tg/login/email-code", requireTgManagerOwner, async (req, res) => {
+  const auth = tgPendingAuth.get(String(MAIN_OWNER_ID));
+  const code = String(req.body && req.body.code || "").replace(/\s+/g, "");
+  if (!auth || !auth.resolveEmailVerification) return res.status(400).json({ ok: false, error: "There is no waiting email verification request." });
+  if (!/^[A-Za-z0-9-]{3,16}$/.test(code)) return res.status(400).json({ ok: false, error: "Enter the email verification code." });
+  if (++auth.emailAttempts > 5) {
+    await cancelTgLogin();
+    return res.status(429).json({ ok: false, error: "Too many email-code attempts. Start the login again." });
+  }
+  const resolve = auth.resolveEmailVerification;
+  auth.resolveEmailVerification = null;
+  auth.rejectEmailVerification = null;
+  resolve(code);
+  setTgLoginStatus("verifying_email", "Verifying email code…");
+  res.json({ ok: true });
+});
+
+app.post("/api/tg/login/cancel", requireTgManagerOwner, async (req, res) => {
+  await cancelTgLogin();
+  res.json({ ok: true });
+});
+
+app.post("/api/tg/import", requireTgManagerOwner, async (req, res) => {
+  const session = String(req.body && req.body.session || "").trim();
+  if (!session || session.length > 10000) return res.status(400).json({ ok: false, error: "Paste a valid StringSession (maximum 10,000 characters)." });
+  let apiConfig;
+  try { apiConfig = await getAdminTgApi(); }
+  catch (e) { return res.status(500).json({ ok: false, error: "Saved API credentials could not be decrypted. Check TG_ACCOUNT_ENCRYPTION_KEY." }); }
+  if (!apiConfig) return res.status(400).json({ ok: false, error: "Save your Telegram API ID and Hash first." });
+
+  const client = new TelegramClient(new StringSession(session), apiConfig.apiId, apiConfig.apiHash, { connectionRetries: 5 });
+  try {
+    await client.connect();
+    if (!await client.isUserAuthorized()) throw new Error("This StringSession is not authorized or has expired.");
+    const me = await client.getMe();
+    if (!me || !me.id) throw new Error("Telegram did not return an authorized account.");
+    const record = await saveLinkedTgAccount(me, me.phone || "", client.session.save());
+    const accountKey = String(record._id);
+    const previous = tgActiveClients.get(accountKey);
+    if (previous && previous !== client) await disconnectTgClient(previous);
+    tgActiveClients.set(accountKey, client);
+    res.json({ ok: true, message: `Imported and connected ${me.username ? "@" + me.username : (me.firstName || "Telegram account")}.` });
+  } catch (e) {
+    await disconnectTgClient(client);
+    res.status(400).json({ ok: false, error: String(e && e.message || "Could not import this session.").slice(0, 220) });
+  }
+});
+
+app.post("/api/tg/auto-import", requireTgManagerOwner, async (req, res) => {
+  try {
+    const apiConfig = await getAdminTgApi();
+    if (!apiConfig) return res.status(400).json({ ok: false, error: "Save your Telegram API ID and Hash first." });
+    const rows = await LinkedTelegramAccount.find({ adminId: MAIN_OWNER_ID }).sort({ createdAt: -1 }).limit(20).lean();
+    let connected = 0;
+    const failures = [];
+    for (const row of rows) {
+      const accountKey = String(row._id);
+      if (tgActiveClients.has(accountKey)) continue;
+      let client;
+      try {
+        const session = decryptTgSecret(row.sessionEncrypted, `session:${row.telegramUserId}`);
+        client = new TelegramClient(new StringSession(session), apiConfig.apiId, apiConfig.apiHash, { connectionRetries: 3 });
+        await client.connect();
+        if (!await client.isUserAuthorized()) throw new Error("Session expired; sign in again.");
+        tgActiveClients.set(accountKey, client);
+        connected++;
+      } catch (e) {
+        await disconnectTgClient(client);
+        failures.push(`${row.username ? "@" + row.username : row.firstName || "Account"}: ${String(e && e.message || "Failed").slice(0, 100)}`);
+      }
+    }
+    res.json({ ok: true, connected, failures, message: connected ? `Activated ${connected} saved account${connected === 1 ? "" : "s"}.` : "No saved accounts needed activation." });
+  } catch (e) {
+    console.error("TG auto-import error:", e.message);
+    res.status(500).json({ ok: false, error: "Could not activate saved Telegram sessions." });
+  }
+});
+
+app.post("/api/tg/accounts/:id/visibility", requireTgManagerOwner, async (req, res) => {
+  const id = String(req.params.id || "");
+  if (!/^[a-f0-9]{24}$/i.test(id)) return res.status(400).json({ ok: false, error: "Invalid account ID." });
+  const hidden = req.body && req.body.hidden;
+  if (typeof hidden !== "boolean") return res.status(400).json({ ok: false, error: "Choose whether the account should be hidden." });
+  try {
+    const account = await LinkedTelegramAccount.findOneAndUpdate(
+      { _id: id, adminId: MAIN_OWNER_ID }, { $set: { isHidden: hidden, updatedAt: new Date() } }, { new: true }
+    ).lean();
+    if (!account) return res.status(404).json({ ok: false, error: "Linked account was not found." });
+    res.json({ ok: true, hidden: !!account.isHidden });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: "Could not update account visibility." });
+  }
+});
+
+app.delete("/api/tg/accounts/:id", requireTgManagerOwner, async (req, res) => {
+  const id = String(req.params.id || "");
+  if (!/^[a-f0-9]{24}$/i.test(id)) return res.status(400).json({ ok: false, error: "Invalid account ID." });
+  try {
+    const client = tgActiveClients.get(id);
+    if (client) await disconnectTgClient(client);
+    tgActiveClients.delete(id);
+    const result = await LinkedTelegramAccount.deleteOne({ _id: id, adminId: MAIN_OWNER_ID });
+    if (!result.deletedCount) return res.status(404).json({ ok: false, error: "Linked account was not found." });
+    res.json({ ok: true });
+  } catch (e) {
+    console.error("TG account removal error:", e.message);
+    res.status(500).json({ ok: false, error: "Could not remove the linked account." });
+  }
+});
 
 // ============================================================
 // 📱 MINI APP APIs — USER
@@ -6261,6 +7294,77 @@ async function miniAppUserHistory(req, res) {
 app.get("/miniapp/api/user/:userId/history", miniAppUserHistory);
 app.get("/miniapp/api/user-history/:userId", miniAppUserHistory);
 
+function stripMiniAppNotificationMarkup(value) {
+  return String(value || "")
+    .replace(/<br\s*\/?\s*>/gi, "\n")
+    .replace(/<\/(p|div|li|blockquote)>/gi, "\n")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n[ \t]+/g, "\n")
+    .trim()
+    .slice(0, 4000);
+}
+app.get("/miniapp/api/user/:userId/notifications", async (req, res) => {
+  try {
+    var uid = parseMiniAppUserId(req.params.userId);
+    if (!uid) return res.status(400).json({ success: false, error: "Invalid user" });
+    if (!assertMiniAppOwnership(req, res, uid)) return;
+    var results = await Promise.all([
+      MiniAppNotificationState.findOne({ userId: uid }).lean(),
+      Broadcast.find({ status: { $in: ["Completed", "Partial"] }, sentCount: { $gt: 0 }, notificationsStored: { $ne: true } }).sort({ createdAt: -1 }).limit(30).lean(),
+      MiniAppNotification.find({ userId: uid }).sort({ createdAt: -1 }).limit(150).lean()
+    ]);
+    var state = results[0] || { readIds: [], dismissedIds: [] };
+    var broadcasts = results[1] || [];
+    var credits = results[2] || [];
+    var readIds = new Set(state.readIds || []);
+    var dismissedIds = new Set(state.dismissedIds || []);
+    var notifications = [];
+    broadcasts.forEach(function(item) {
+      var id = "broadcast:" + String(item.broadcastId);
+      if (dismissedIds.has(id)) return;
+      var message = stripMiniAppNotificationMarkup(item.content || "");
+      if (!message) message = item.messageType === "forward" ? "A new message was shared from the bot." : "A new " + String(item.messageType || "") + " announcement was sent by the bot.";
+      notifications.push({ id: id, type: "broadcast", title: "Bot announcement", message: message, amount: null, createdAt: item.createdAt, read: readIds.has(id) });
+    });
+    credits.forEach(function(item) {
+      var id = "notice:" + String(item._id);
+      if (dismissedIds.has(id)) return;
+      notifications.push({ id: id, type: item.type === "broadcast" ? "broadcast" : "balance", title: stripMiniAppNotificationMarkup(item.title || "Balance received"), message: stripMiniAppNotificationMarkup(item.message || "Balance was added to your account."), amount: Number(item.amount) || 0, createdAt: item.createdAt, read: readIds.has(id) });
+    });
+    notifications.sort(function(a, b) { return new Date(b.createdAt || 0) - new Date(a.createdAt || 0); });
+    notifications = notifications.slice(0, 250);
+    res.json({ success: true, notifications: notifications, unreadCount: notifications.filter(function(item) { return !item.read; }).length });
+  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/user/:userId/notifications/action", async (req, res) => {
+  try {
+    var uid = parseMiniAppUserId(req.params.userId);
+    if (!uid) return res.status(400).json({ success: false, error: "Invalid user" });
+    if (!assertMiniAppOwnership(req, res, uid)) return;
+    var body = req.body || {};
+    var action = String(body.action || "");
+    if (action !== "read" && action !== "dismiss") return res.status(400).json({ success: false, error: "Invalid notification action" });
+    var ids = (Array.isArray(body.ids) ? body.ids : [body.id]).map(function(id) { return String(id || ""); }).filter(function(id) { return /^(notice:[a-f0-9]{24}|broadcast:[A-Za-z0-9_-]{1,40})$/i.test(id); }).slice(0, 250);
+    if (!ids.length) return res.status(400).json({ success: false, error: "No valid notifications selected" });
+    var additions = { readIds: { $each: ids } };
+    if (action === "dismiss") additions.dismissedIds = { $each: ids };
+    await MiniAppNotificationState.findOneAndUpdate(
+      { userId: uid },
+      { $setOnInsert: { userId: uid }, $set: { updatedAt: new Date() }, $addToSet: additions },
+      { upsert: true, new: true }
+    );
+    res.json({ success: true });
+  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+});
+
 app.get("/miniapp/api/config", async (req, res) => {
   try {
     var cfgMin = Number(await getConfig("min_withdraw", 0)) || 0;
@@ -6268,25 +7372,52 @@ app.get("/miniapp/api/config", async (req, res) => {
     var config = {
       appLogo: await getConfig("app_logo", "Task Earn Bot"),
       appName: await getConfig("app_logo", "Task Earn Bot"),
-      botUsername: (await getConfig("bot_username", "")) || (bot.botInfo ? bot.botInfo.username : ""),
+      botUsername: (bot.botInfo && bot.botInfo.username) || (await getConfig("bot_username", "")),
       minWithdraw: cfgMin > 0 ? cfgMin : 10,
       maxWithdraw: cfgMax > 0 ? cfgMax : 10000,
       supportUsername: await getConfig("support_username", "Not Set"),
       ownerId: await getConfig("owner_id", MAIN_OWNER_ID),
       addFundEnabled: await getAddFundEnabled(),
       withdrawEnabled: (await getConfig("withdraw_enabled", true)) !== false,
+      withdrawMethods: [],
+      botFund: null,
       btn_home: await getConfig("btn_home", "HOME"),
       btn_task: await getConfig("btn_task", "TASK"),
       btn_pay: await getConfig("btn_pay", "PAY"),
       btn_profile: await getConfig("btn_profile", "PROFILE")
     };
+    config.withdrawMethods = await getMiniAppWithdrawMethods();
+    var liveFund = await LiveFund.findOne({ key: "main_fund" }).lean();
+    if (liveFund && liveFund.isActive) {
+      config.botFund = {
+        running: Math.max(0, (Number(liveFund.totalFund) || 0) - (Number(liveFund.usedFund) || 0))
+      };
+    }
     res.json({ success: true, config: config });
   } catch (e) { res.json({ success: false, error: e.message }); }
 });
 
 app.get("/miniapp/api/tasks", async (req, res) => {
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate");
   try {
     var tasks = await Task.find({ isActive: { $ne: false }, isComplete: true }).sort({ createdAt: -1 }).lean();
+    // TaskSubmission is the approval source of truth. Merge approved submissions
+    // into completedUsers so bot/channel approvals are reflected even if an older
+    // partial failure skipped the denormalized Task update.
+    if (tasks.length) {
+      var taskIds = tasks.map(function(task) { return task.taskId; });
+      var approved = await TaskSubmission.find({ taskId: { $in: taskIds }, status: "Approved" }).select("taskId userId").lean();
+      var completedByTask = new Map();
+      approved.forEach(function(submission) {
+        var ids = completedByTask.get(submission.taskId) || new Set();
+        ids.add(Number(submission.userId));
+        completedByTask.set(submission.taskId, ids);
+      });
+      tasks.forEach(function(task) {
+        var ids = completedByTask.get(task.taskId);
+        if (ids) task.completedUsers = Array.from(new Set([...(task.completedUsers || []).map(Number), ...ids]));
+      });
+    }
     res.json({ success: true, tasks: tasks });
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
@@ -6317,13 +7448,16 @@ app.get("/miniapp/api/payment-methods/:userId", async (req, res) => {
     if (!assertMiniAppOwnership(req, res, uid)) return;
     var user = await User.findOne({ userId: uid }).lean();
     if (!user) return res.json({ success: false, error: "User not found" });
-    var methods = [
-      { name: "Wallet", icon: "👛", value: user.walletNumber || user.walletAccount || "Not Set" },
-      { name: "UPI", icon: "⚡", value: user.upiId || "Not Set" },
-      { name: "Bank", icon: "🏦", value: (user.bankAccNo && user.bankAccNo !== "Not Set") ? (user.bankAccNo + " (" + (user.bankIfsc || "") + ")") : "Not Set" },
-      { name: "Amazon", icon: "📧", value: user.amazonEmail || "Not Set" },
-      { name: "Redeem Code", icon: "🎁", value: user.redeemCodeAddr || "Not Set" }
-    ];
+    var activeMethods = await getMiniAppWithdrawMethods();
+    var methods = activeMethods.map(function(method) {
+      return {
+        name: method.name,
+        icon: method.icon,
+        key: method.key,
+        detailsKey: method.detailsKey,
+        value: getMiniAppPaymentDetail(user, method.detailsKey)
+      };
+    });
     res.json({ success: true, methods: methods });
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
@@ -6420,21 +7554,27 @@ app.post("/miniapp/api/withdraw", async (req, res) => {
     var body = req.body || {};
     var uid = parseMiniAppUserId(body.userId);
     var amt = parseFloat(body.amount);
-    var methodKey = String(body.method || "").trim().toLowerCase();
+    var rawMethodKey = String(body.method || "").trim();
+    var methodKey = rawMethodKey.toLowerCase();
     if (!uid) return res.json({ success: false, error: "Invalid user" });
     if (!assertMiniAppOwnership(req, res, uid)) return;
-    var methodMap = { upi: "upi", bank: "bank", wallet: "wallet", amazon: "amazon", redeem: "redeem" };
-    var mappedKey = methodMap[methodKey];
-    if (!mappedKey) return res.json({ success: false, error: "Invalid method" });
+    if (isNaN(amt) || amt <= 0) return res.json({ success: false, error: "Invalid amount" });
     var withdrawEnabled = await getConfig("withdraw_enabled", true);
     if (withdrawEnabled === false && !(await isAdmin(uid))) return res.json({ success: false, error: "Withdrawals are currently disabled" });
+    if (methodKey.indexOf("auto_upi:") === 0) {
+      var autoResult = await submitMiniAppAutoUpiWithdrawal(uid, amt, rawMethodKey.substring("auto_upi:".length));
+      return res.json(autoResult);
+    }
+    var methodMap = { upi: "upi", bank: "bank", amazon: "amazon", redeem: "redeem" };
+    var mappedKey = methodMap[methodKey];
+    if (!mappedKey) return res.json({ success: false, error: "Invalid method" });
     var user = await User.findOne({ userId: uid });
     if (!user) return res.json({ success: false, error: "User not found" });
     if (user.isBanned) return res.json({ success: false, error: "You are banned from using this bot." });
     if (isNaN(amt) || amt <= 0) return res.json({ success: false, error: "Invalid amount" });
     var ws = null;
-    if (["upi", "bank", "amazon", "redeem"].indexOf(mappedKey) >= 0) ws = await WithdrawSettings.findOne({ method: mappedKey }).lean();
-    if (ws && ws.isActive === false) return res.json({ success: false, error: mappedKey.toUpperCase() + " withdrawals are disabled" });
+    ws = await WithdrawSettings.findOne({ method: mappedKey }).lean();
+    if (!ws || ws.isActive !== true) return res.json({ success: false, error: mappedKey.toUpperCase() + " withdrawals are disabled" });
     var limits = await getMiniAppWithdrawLimits(ws);
     if (limits.minW > 0 && amt < limits.minW) return res.json({ success: false, error: "Minimum withdrawal is " + RUPEE + limits.minW });
     if (limits.maxW > 0 && amt > limits.maxW) return res.json({ success: false, error: "Maximum withdrawal is " + RUPEE + limits.maxW });
@@ -6823,6 +7963,7 @@ app.post("/miniapp/api/admin/reject-af/:id", async (req, res) => {
 });
 
 app.get("/miniapp/api/admin/pending-submissions", async (req, res) => {
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate");
   try {
     var adminId = await requireMiniAppAdmin(req, res);
     if (!adminId) return;
@@ -7098,13 +8239,21 @@ app.post("/miniapp/api/admin/broadcast", async (req, res) => {
     var message = String(body.message || body.text || "").trim();
     if (!message) return res.json({ success: false, error: "Enter a message" });
     var users = await User.find({}).select("userId").lean();
-    var sent = 0, failed = 0;
+    var sent = 0, failed = 0, successfulUserIds = [];
     for (var i = 0; i < users.length; i++) {
       try {
         await bot.api.sendMessage(users[i].userId, message, { parse_mode: "HTML" });
         sent++;
+        successfulUserIds.push(users[i].userId);
       } catch (e) { failed++; }
     }
+    var broadcastId = "MA" + Date.now().toString(36).toUpperCase() + Math.floor(Math.random() * 10000).toString(36).toUpperCase();
+    var broadcastNotificationsStored = await storeMiniAppBroadcastNotifications(successfulUserIds, broadcastId, message, "text");
+    await Broadcast.create({
+      broadcastId: broadcastId, adminId: adminId, adminName: "Mini App Admin", messageType: "text",
+      content: message, sentCount: sent, failedCount: failed, totalCount: users.length,
+      status: failed === 0 ? "Completed" : "Partial", notificationsStored: broadcastNotificationsStored
+    });
     await logAdminAction(adminId, "MiniApp Admin", "Broadcast Sent", "Sent: " + sent + ", Failed: " + failed, 0, null);
     res.json({ success: true, sent: sent, failed: failed });
   } catch (e) { res.json({ success: false, error: e.message }); }
@@ -7152,6 +8301,8 @@ mongoose.connect(MONGO_URI).then(async function() {
     await Channel.collection.createIndex({ channelId: 1 }, { unique: true });
     await AutoUpi.collection.createIndex({ gatewayId: 1 }, { unique: true });
     await AutoBank.collection.createIndex({ gatewayId: 1 }, { unique: true });
+    await TgApiConfig.collection.createIndex({ adminId: 1 }, { unique: true });
+    await LinkedTelegramAccount.collection.createIndex({ adminId: 1, telegramUserId: 1 }, { unique: true });
     console.log("MongoDB indexes created!");
   } catch (e) { console.log("Index creation:", e.message); }
   await preloadAllConfigs();

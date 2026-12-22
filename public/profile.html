@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>Profile</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=member-card-glass-1">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="miniapp.js"></script>
 <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.js"></script>
@@ -14,7 +14,7 @@
    ═══════════════════════════════════════════════════════ */
 
 .profile-page {
-  padding: 20px 0 130px;
+  padding: 20px 16px 130px;
   min-height: 100vh;
 }
 
@@ -784,12 +784,204 @@
   height: 14px;
   stroke: #00ff88;
 }
+
+/* Premium profile refresh: confident hierarchy, tighter spacing, polished glass. */
+body .app.profile-page { padding-top: 14px; }
+body .app.profile-page .page-header { margin-bottom: 18px; }
+body .app.profile-page .page-title { font-size: 25px; letter-spacing: -.6px; }
+body .app.profile-page .page-sub { margin-left: 34px; }
+body .app .logo-icon {
+  background: linear-gradient(145deg,rgba(255,255,255,.14),rgba(255,255,255,.025)) !important;
+  border-color: rgba(255,255,255,.20) !important;
+  box-shadow: 0 0 22px rgba(255,255,255,.08),inset 0 1px rgba(255,255,255,.14) !important;
+}
+body .app .logo-icon .icon { stroke:#fff !important; filter:drop-shadow(0 0 8px rgba(255,255,255,.28)) !important; }
+body .app .logo-text {
+  color:#fff !important; background:none !important; -webkit-text-fill-color:#fff !important;
+  filter:drop-shadow(0 0 10px rgba(255,255,255,.14)) !important;
+}
+body .app .profile-card.premium-profile-card {
+  padding:18px !important; margin-bottom:20px !important; text-align:left !important;
+  border:1px solid rgba(255,255,255,.24) !important; border-radius:22px !important;
+  background:radial-gradient(ellipse at 4% 0,rgba(255,255,255,.14),transparent 48%),linear-gradient(145deg,#1b1b1b,#070707 78%) !important;
+  box-shadow:0 22px 52px rgba(0,0,0,.66),0 0 34px rgba(255,255,255,.085),inset 0 1px 0 rgba(255,255,255,.19) !important;
+  overflow:hidden;
+}
+.profile-card-topline { display:flex;justify-content:space-between;align-items:center;margin-bottom:18px; }
+.profile-card-kicker,.profile-section-eyebrow { color:#929292 !important;font-size:9px;font-weight:800;letter-spacing:1.7px; }
+.profile-live-badge { display:inline-flex;align-items:center;gap:5px;padding:5px 8px;border:1px solid rgba(255,255,255,.17);border-radius:99px;background:rgba(255,255,255,.055);color:#f4f4f4;font-size:8px;font-weight:800;letter-spacing:.7px; }
+.profile-live-badge svg { width:12px;height:12px;stroke:#fff !important; }
+.profile-live-badge.banned { color:#ddd !important;border-color:rgba(255,255,255,.25); }
+.profile-identity-row { display:flex;align-items:center;gap:15px;min-width:0; }
+body .app .profile-card.premium-profile-card .profile-avatar {
+  width:74px !important;height:74px !important;flex:0 0 74px;margin:0 !important;
+  border:2px solid rgba(255,255,255,.82) !important;border-radius:50% !important;
+  background:linear-gradient(145deg,#292929,#080808) !important;
+  box-shadow:0 0 22px rgba(255,255,255,.23),0 0 48px rgba(255,255,255,.08),inset 0 0 18px rgba(255,255,255,.08) !important;
+}
+body .app .profile-card.premium-profile-card .profile-avatar::after { display:none !important; }
+.profile-avatar-online { position:absolute;right:0;bottom:2px;width:14px;height:14px;border:3px solid #101010;border-radius:50%;background:#fff;box-shadow:0 0 12px rgba(255,255,255,.9);z-index:4; }
+.profile-identity-copy { flex:1;min-width:0; }
+body .app .profile-card.premium-profile-card .profile-name { margin:0 0 5px !important;font-size:21px !important;line-height:1.15;letter-spacing:-.35px;overflow-wrap:anywhere; }
+.profile-role { display:flex;align-items:center;gap:5px;color:#aaa !important;font-size:10px;font-weight:650; }
+.profile-role svg { width:13px;height:13px;stroke:#eee !important; }
+.profile-identity-chips { display:flex;flex-wrap:wrap;gap:7px;margin-top:17px; }
+body .app .profile-card.premium-profile-card .profile-id,
+body .app .profile-card.premium-profile-card .profile-username {
+  display:inline-flex;align-items:center;gap:7px;margin:0 !important;padding:8px 10px !important;
+  color:#e8e8e8 !important;background:rgba(255,255,255,.055) !important;
+  border:1px solid rgba(255,255,255,.13) !important;border-radius:10px !important;
+  font-size:10px !important;font-weight:700;max-width:100%;
+}
+.profile-id span,.profile-username span { max-width:185px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.profile-card.premium-profile-card .profile-id svg,.profile-card.premium-profile-card .profile-username svg { width:13px;height:13px;stroke:#ccc !important; }
+.profile-card-footer { display:flex;align-items:center;gap:6px;margin-top:15px;padding-top:12px;border-top:1px solid rgba(255,255,255,.09);color:#858585 !important;font-size:9px; }
+.profile-card-footer svg { width:12px;height:12px;stroke:#aaa !important; }
+.profile-overview-heading,.profile-section-heading { display:flex;justify-content:space-between;align-items:center;margin:0 2px 10px; }
+.profile-overview-heading h2,.profile-section-heading h2 { margin:3px 0 0;font-size:16px;font-weight:750;letter-spacing:-.25px;color:#f5f5f5 !important; }
+.profile-overview-heading > svg,.profile-section-heading > svg { width:17px;height:17px;stroke:#aaa !important; }
+body .app.profile-page .profile-stats { gap:9px;margin-bottom:20px; }
+body .app.profile-page .profile-stat-card {
+  display:grid;grid-template-columns:34px minmax(0,1fr);grid-template-rows:auto auto;column-gap:10px;
+  align-items:center;min-height:76px;padding:12px !important;text-align:left !important;
+  border:1px solid rgba(255,255,255,.14) !important;border-radius:16px !important;
+  background:linear-gradient(145deg,rgba(25,25,25,.96),rgba(7,7,7,.97)) !important;
+  box-shadow:0 12px 28px rgba(0,0,0,.44),inset 0 1px rgba(255,255,255,.09) !important;
+}
+body .app.profile-page .profile-stat-icon { grid-column:1;grid-row:1 / span 2;width:34px;height:34px;margin:0;border:1px solid rgba(255,255,255,.14);border-radius:11px;background:rgba(255,255,255,.065) !important; }
+body .app.profile-page .profile-stat-icon .icon { width:17px;height:17px;stroke:#f2f2f2 !important;filter:none !important; }
+body .app.profile-page .profile-stat-label { grid-column:2;grid-row:1;align-self:end;font-size:8px !important;letter-spacing:.7px;font-weight:750; }
+body .app.profile-page .profile-stat-value { grid-column:2;grid-row:2;align-self:start;font-size:15px !important;line-height:1.25; }
+body .app.profile-page .details-card,
+body .app.profile-page .referral-card,
+body .app.profile-page .payment-card {
+  padding:16px !important;margin:0 0 14px !important;border-radius:18px !important;
+  border:1px solid rgba(255,255,255,.14) !important;
+  background:linear-gradient(145deg,rgba(20,20,20,.96),rgba(7,7,7,.98)) !important;
+  box-shadow:0 14px 32px rgba(0,0,0,.48),inset 0 1px rgba(255,255,255,.09) !important;
+}
+.profile-section-heading { margin:0 0 10px; }
+.profile-section-heading > div { min-width:0; }
+.profile-section-heading h2 { font-size:15px; }
+body .app.profile-page .detail-row { padding:11px 0;border-bottom:1px solid rgba(255,255,255,.08); }
+body .app.profile-page .detail-row:last-child { border-bottom:0;padding-bottom:1px; }
+body .app.profile-page .detail-label { display:flex;align-items:center;gap:7px; }
+body .app.profile-page .detail-label .icon { width:14px;height:14px;stroke:#aaa !important;filter:none !important; }
+body .app.profile-page .detail-value { max-width:56%;text-align:right;overflow-wrap:anywhere;font-size:11px !important; }
+body .app.profile-page .referral-card { padding:17px !important; }
+body .app.profile-page .referral-header { display:flex;align-items:center;gap:9px; }
+body .app.profile-page .referral-header .icon { width:19px;height:19px;stroke:#fff !important; }
+body .app.profile-page .referral-title { font-size:14px;font-weight:800;color:#f5f5f5 !important; }
+body .app.profile-page .referral-desc { margin:5px 0 12px;color:#999 !important;font-size:10px; }
+body .app.profile-page .referral-row { display:flex;gap:8px;align-items:center;padding:8px;border:1px solid rgba(255,255,255,.11);border-radius:12px;background:rgba(255,255,255,.035) !important; }
+body .app.profile-page .referral-code { min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px; }
+body .app.profile-page .referral-copy-btn,
+body .app.profile-page .share-btn { border-radius:11px !important; }
+body .app.profile-page .share-btn { margin-top:9px; }
+body .app.profile-page .menu-btn { margin-bottom:9px;border-radius:14px !important; }
+body .app.profile-page .menu-btn .menu-icon { border-radius:10px; }
+@media (max-width:360px) {
+  body .app .profile-card.premium-profile-card { padding:15px !important; }
+  body .app .profile-card.premium-profile-card .profile-avatar { width:64px !important;height:64px !important;flex-basis:64px; }
+  body .app .profile-id span,body .app .profile-username span { max-width:135px; }
+  body .app.profile-page .profile-stat-card { column-gap:7px;padding:10px !important; }
+}
+
+/* Member card refinement — compact proportions, clear details, ATM-card finish. */
+body .app.profile-page .premium-profile-card {
+  position:relative;isolation:isolate;min-height:226px;padding:17px !important;margin:0 0 20px !important;
+  border:1px solid rgba(255,255,255,.28) !important;border-radius:23px !important;overflow:hidden;
+  background:radial-gradient(ellipse at 12% 0,rgba(255,255,255,.22),transparent 44%),radial-gradient(circle at 100% 100%,rgba(255,255,255,.10),transparent 38%),linear-gradient(135deg,#242424 0%,#111 43%,#070707 100%) !important;
+  box-shadow:0 24px 56px rgba(0,0,0,.72),0 0 34px rgba(255,255,255,.11),inset 0 1px rgba(255,255,255,.24) !important;
+}
+body .app.profile-page .premium-profile-card::before {
+  content:"";position:absolute;inset:-30% -20% auto 42%;height:190px;z-index:-1;pointer-events:none;
+  background:linear-gradient(115deg,transparent 28%,rgba(255,255,255,.065) 48%,transparent 66%);transform:rotate(-14deg);
+}
+.profile-card-brand { display:flex;align-items:center;gap:8px; }
+.profile-card-brand > span:last-child { display:grid;gap:2px; }
+.profile-card-brand b { color:#f7f7f7;font-size:10px;letter-spacing:1.4px; }
+.profile-card-brand small { color:#929292;font-size:7px;font-weight:800;letter-spacing:1.7px; }
+.profile-card-mark { display:grid;place-items:center;width:30px;height:30px;border:1px solid rgba(255,255,255,.2);border-radius:10px;background:linear-gradient(145deg,rgba(255,255,255,.15),rgba(255,255,255,.025));box-shadow:inset 0 1px rgba(255,255,255,.16); }
+.profile-card-mark svg { width:16px;height:16px;stroke:#fff !important; }
+.profile-card-topline { position:relative;z-index:1;align-items:center;margin-bottom:16px; }
+.profile-live-badge { padding:6px 9px;font-size:8px;white-space:nowrap; }
+.profile-live-badge svg { width:13px;height:13px; }
+.profile-identity-row { position:relative;z-index:1;gap:13px;margin-bottom:15px; }
+body .app.profile-page .premium-profile-card .profile-avatar { position:relative;width:58px !important;height:58px !important;flex:0 0 58px;margin:0 !important;border-width:1.5px !important; }
+body .app.profile-page .premium-profile-card .profile-avatar .icon { width:25px;height:25px;stroke:#fff !important;opacity:.8; }
+.profile-avatar-online { right:0;bottom:0;width:12px;height:12px;border-width:2px; }
+.profile-card-kicker { display:block;margin-bottom:4px;font-size:8px;letter-spacing:1.6px; }
+body .app.profile-page .premium-profile-card .profile-name { max-width:100%;margin:0 0 5px !important;color:#fff !important;font-size:18px !important;font-weight:780;letter-spacing:-.25px;text-shadow:0 2px 14px rgba(255,255,255,.16); }
+.profile-role { color:#c2c2c2 !important;font-size:10px; }
+.profile-role > svg { width:12px;height:12px; }
+.profile-role #profileUsername { display:inline-flex;align-items:center;gap:5px;max-width:100%;cursor:pointer;color:#d9d9d9; }
+.profile-role #profileUsername > span { max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.profile-role #profileUsername > svg { width:12px;height:12px;stroke:#bababa !important; }
+.profile-card-number-block { position:relative;z-index:1;padding:10px 12px 9px;border:1px solid rgba(255,255,255,.14);border-radius:13px;background:linear-gradient(110deg,rgba(0,0,0,.38),rgba(255,255,255,.045));box-shadow:inset 0 1px rgba(255,255,255,.06); }
+.profile-number-label { display:block;margin-bottom:5px;color:#969696;font-size:7px;font-weight:800;letter-spacing:1.65px; }
+.profile-number-row { display:flex;align-items:center;justify-content:space-between;gap:10px; }
+body .app.profile-page .premium-profile-card .profile-id { display:flex;align-items:center;gap:8px;min-width:0;margin:0;padding:0 !important;border:0 !important;background:transparent !important;color:#fff !important;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:16px !important;font-weight:700;letter-spacing:1.9px;cursor:pointer; }
+.profile-card-number-block .profile-id > svg:first-child { width:14px;height:14px;flex:0 0 14px;stroke:#aaa !important; }
+.profile-card-number-block .profile-id > span { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.profile-copy-button { display:grid;place-items:center;width:34px;height:34px;flex:0 0 34px;padding:0;border:1px solid rgba(255,255,255,.19);border-radius:10px;background:rgba(255,255,255,.075);color:#fff;cursor:pointer;transition:background .18s,transform .18s; }
+.profile-copy-button:active { transform:scale(.94);background:rgba(255,255,255,.16); }
+.profile-copy-button svg { width:15px;height:15px;stroke:#f3f3f3 !important; }
+.profile-card-footer { position:relative;z-index:1;justify-content:space-between;margin-top:11px;padding-top:0;border-top:0;color:#a2a2a2 !important;font-size:8px;letter-spacing:.35px; }
+.profile-card-footer > span:nth-child(2) { display:flex;align-items:center;gap:5px; }
+.profile-card-footer > span:nth-child(2) svg { width:11px;height:11px; }
+.profile-card-contactless { display:flex;align-items:center;overflow:hidden;width:17px;height:13px;transform:rotate(90deg); }
+.profile-card-contactless svg { width:11px;height:11px;flex:0 0 11px;stroke:#bbb !important; }
+.profile-card-contactless svg + svg { margin-left:-7px; }
+.profile-card-sig { color:rgba(255,255,255,.76);font-size:12px;font-weight:900;letter-spacing:-1px; }
+body .app.profile-page .referral-card { padding:16px !important;border-radius:19px !important; }
+.profile-section-heading { align-items:center; }
+.profile-section-heading h2 { color:#f5f5f5 !important;font-size:15px; }
+.referral-heading-icon { display:grid;place-items:center;width:34px;height:34px;border:1px solid rgba(255,255,255,.13);border-radius:11px;background:rgba(255,255,255,.06); }
+.referral-heading-icon svg { width:17px;height:17px;stroke:#eee !important; }
+body .app.profile-page .referral-desc { margin:0 0 12px;color:#999 !important;font-size:11px;line-height:1.45; }
+body .app.profile-page .referral-row { display:flex;align-items:center;gap:8px;min-height:48px;padding:7px 8px;border:1px solid rgba(255,255,255,.14);border-radius:13px;background:rgba(0,0,0,.32) !important; }
+.referral-link-icon { width:15px;height:15px;flex:0 0 15px;stroke:#bdbdbd !important; }
+body .app.profile-page .referral-code { min-width:0;flex:1;color:#e7e7e7 !important;font-size:10px;line-height:1.4;text-decoration:none; }
+body .app.profile-page .referral-code[aria-disabled="true"] { color:#888 !important;pointer-events:none; }
+body .app.profile-page .referral-copy-btn { display:grid;place-items:center;width:34px;height:34px;flex:0 0 34px;padding:0;border:1px solid rgba(255,255,255,.16);border-radius:10px;background:rgba(255,255,255,.08);color:#fff; }
+body .app.profile-page .referral-copy-btn svg { width:15px;height:15px;stroke:#fff !important; }
+body .app.profile-page .share-btn { display:flex;align-items:center;justify-content:center;gap:9px;min-height:42px;margin-top:10px;border-radius:12px !important;background:linear-gradient(135deg,#f5f5f5,#cfcfcf) !important;color:#101010 !important;font-weight:800; }
+body .app.profile-page .share-btn svg { width:15px;height:15px;stroke:#111 !important; }
+.payout-card-description { margin:-3px 0 12px;color:#929292;font-size:10px;line-height:1.4; }
+body .app.profile-page .payment-list { gap:8px;margin:0 0 12px; }
+body .app.profile-page .payment-item { display:grid;grid-template-columns:minmax(82px,.65fr) minmax(0,1.35fr);gap:10px;align-items:center;padding:12px;border:1px solid rgba(255,255,255,.105);border-radius:14px;background:linear-gradient(112deg,rgba(255,255,255,.075),rgba(255,255,255,.025)) !important; }
+.payment-item-method { display:flex;align-items:center;gap:8px;min-width:0;color:#eee; }
+.payment-item-method svg { width:16px;height:16px;flex:0 0 16px;stroke:#d4d4d4 !important; }
+.payment-item-method b { overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px; }
+.payment-item-value { display:flex;flex-direction:column;align-items:flex-end;gap:5px;min-width:0;text-align:right; }
+.payment-item-value > span { max-width:100%;overflow-wrap:anywhere;color:#f2f2f2;font-size:11px;font-weight:650; }
+.payment-item-value small { display:flex;align-items:center;gap:4px;color:#aaa;font-size:7px;font-weight:800;letter-spacing:1px; }
+.payment-item-value small svg { width:11px;height:11px;stroke:#cfcfcf !important; }
+.payment-item.is-unlinked .payment-item-value small { color:#929292; }
+.payment-item.is-linked { border-color:rgba(255,255,255,.17); }
+body .app.profile-page .payment-card .menu-btn { display:flex;align-items:center;justify-content:center;min-height:43px;margin:0;padding:10px 12px;border:1px solid rgba(255,255,255,.19);border-radius:12px;background:rgba(255,255,255,.075); }
+body .app.profile-page .payment-card .menu-btn .menu-text { text-align:center;color:#eee; }
+.payment-edit-option { display:flex;align-items:center;gap:11px;width:100%;margin:0 0 8px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:13px;background:rgba(255,255,255,.045);color:#f5f5f5;text-align:left;cursor:pointer; }
+.payment-edit-icon { display:grid;place-items:center;width:35px;height:35px;flex:0 0 35px;border:1px solid rgba(255,255,255,.13);border-radius:11px;background:rgba(255,255,255,.07); }
+.payment-edit-icon svg { width:17px;height:17px;stroke:#eee !important; }
+.payment-edit-copy { display:grid;gap:4px;min-width:0;flex:1; }
+.payment-edit-copy b { font-size:12px; }
+.payment-edit-copy small { overflow:hidden;color:#999;font-size:10px;text-overflow:ellipsis;white-space:nowrap; }
+.payment-edit-arrow { width:15px;height:15px;stroke:#aaa !important; }
+@media (max-width:360px) {
+  body .app.profile-page .premium-profile-card { padding:14px !important; }
+  body .app.profile-page .payment-item { grid-template-columns:minmax(74px,.65fr) minmax(0,1.35fr);gap:7px;padding:10px; }
+  .payment-item-method b { font-size:10px; }
+  .payment-item-value > span { font-size:10px; }
+  .profile-role #profileUsername > span { max-width:120px; }
+}
 </style>
 </head>
 <body>
 
 <div class="iphone-frame">
-  <div class="app">
+  <div class="app profile-page">
 
     <!-- Topbar -->
     <header class="topbar">
@@ -810,26 +1002,39 @@
       <p class="page-sub">Your account details</p>
     </div>
 
-    <!-- PROFILE CARD -->
-    <div class="profile-card glass">
-      <div class="profile-avatar" id="profileAvatar" onclick="enlargePhoto()">
-        <i data-lucide="user" id="profileAvatarFallback"></i>
-        <img id="profileAvatarImg" src="" alt="" style="display:none;" onerror="handlePhotoError()">
+    <!-- PREMIUM MEMBER CARD -->
+    <section class="profile-card glass premium-profile-card">
+      <div class="profile-card-topline">
+        <div class="profile-card-brand"><span class="profile-card-mark"><i data-lucide="layers-3"></i></span><span><b>TASK EARN</b><small>MEMBER CARD</small></span></div>
+        <span class="profile-live-badge"><i data-lucide="shield-check"></i><span id="profileStateBadge">ACTIVE</span></span>
       </div>
-      <div class="profile-name" id="profileName">Loading...</div>
-      <div class="profile-id" id="profileId" onclick="copyUserId()">
-        <i data-lucide="hash"></i>
-        <span>ID: -</span>
-        <i data-lucide="copy"></i>
+      <div class="profile-identity-row">
+        <div class="profile-avatar" id="profileAvatar" onclick="enlargePhoto()" aria-label="View profile photo">
+          <i data-lucide="user-round" id="profileAvatarFallback"></i>
+          <img id="profileAvatarImg" src="" alt="" style="display:none;" onerror="handlePhotoError()">
+          <span class="profile-avatar-online" aria-hidden="true"></span>
+        </div>
+        <div class="profile-identity-copy">
+          <div class="profile-card-kicker">CARDHOLDER</div>
+          <div class="profile-name" id="profileName">Loading...</div>
+          <div class="profile-role"><i data-lucide="at-sign"></i><span id="profileUsername" onclick="copyUsername()"><span>@-</span><i data-lucide="copy"></i></span></div>
+        </div>
       </div>
-      <div class="profile-username" id="profileUsername" onclick="copyUsername()">
-        <i data-lucide="at-sign"></i>
-        <span>@-</span>
-        <i data-lucide="copy"></i>
+      <div class="profile-card-number-block">
+        <span class="profile-number-label">MEMBER NUMBER</span>
+        <div class="profile-number-row">
+          <div class="profile-id" id="profileId" onclick="copyUserId()"><i data-lucide="hash"></i><span>-</span></div>
+          <button class="profile-copy-button" type="button" onclick="copyUserId()" aria-label="Copy member number"><i data-lucide="copy"></i></button>
+        </div>
       </div>
-    </div>
+      <div class="profile-card-footer"><span class="profile-card-contactless"><i data-lucide="wifi"></i><i data-lucide="wifi"></i></span><span><i data-lucide="lock-keyhole"></i> Secure member account</span><span class="profile-card-sig">TE</span></div>
+    </section>
 
-    <!-- STATS -->
+    <!-- ACCOUNT OVERVIEW -->
+    <div class="profile-overview-heading">
+      <div><span class="profile-section-eyebrow">OVERVIEW</span><h2>Your activity</h2></div>
+      <i data-lucide="activity"></i>
+    </div>
     <div class="profile-stats">
       <div class="profile-stat-card">
         <div class="profile-stat-icon">
@@ -861,8 +1066,12 @@
       </div>
     </div>
 
-    <!-- DETAILS CARD -->
+    <!-- ACCOUNT DETAILS -->
     <div class="details-card glass">
+      <div class="profile-section-heading">
+        <div><span class="profile-section-eyebrow">ACCOUNT</span><h2>Personal details</h2></div>
+        <i data-lucide="arrow-up-right"></i>
+      </div>
       <div class="detail-row">
         <span class="detail-label">
           <i data-lucide="link"></i>
@@ -894,37 +1103,31 @@
     </div>
 
     <!-- REFERRAL CARD -->
-    <div class="referral-card">
-      <div class="referral-header">
-        <i data-lucide="gift" class="icon"></i>
-        <span class="referral-title">Your Referral Link</span>
+    <section class="referral-card">
+      <div class="profile-section-heading">
+        <div><span class="profile-section-eyebrow">INVITE & EARN</span><h2>Your referral link</h2></div>
+        <span class="referral-heading-icon"><i data-lucide="users-round"></i></span>
       </div>
-      <div class="referral-desc">
-        Share this link and earn rewards!
-      </div>
+      <div class="referral-desc">Invite friends with your personal link and earn rewards.</div>
       <div class="referral-row">
-        <div class="referral-code" id="referralCode">Loading...</div>
-        <button class="referral-copy-btn" onclick="copyReferral()">
-          <i data-lucide="copy" class="icon"></i>
-          <span>COPY</span>
-        </button>
+        <i data-lucide="link-2" class="referral-link-icon"></i>
+        <a class="referral-code" id="referralCode" href="#" target="_blank" rel="noopener">Preparing your link…</a>
+        <button class="referral-copy-btn" onclick="copyReferral()" aria-label="Copy referral link"><i data-lucide="copy"></i></button>
       </div>
-      <button class="share-btn" onclick="shareReferral()">
-        <i data-lucide="share-2"></i>
-        <span>Share Referral Link</span>
-      </button>
-    </div>
+      <button class="share-btn" onclick="shareReferral()"><i data-lucide="send"></i><span>Share invite</span><i data-lucide="arrow-up-right"></i></button>
+    </section>
 
-    <!-- PAYMENT METHODS -->
+    <!-- ACTIVE PAYOUT DESTINATIONS -->
     <div class="payment-card">
-      <div class="section-title">
+      <div class="profile-section-heading">
+        <div><span class="profile-section-eyebrow">WITHDRAWAL SETUP</span><h2>Payout destinations</h2></div>
         <i data-lucide="credit-card"></i>
-        <span>Payment Methods</span>
       </div>
+      <p class="payout-card-description">Only currently enabled payout methods are shown.</p>
       <div id="paymentList" class="payment-list">
         <div class="loading">Loading...</div>
       </div>
-      <button class="menu-btn" onclick="openPaymentMethods()" style="margin-bottom:0;justify-content:center;">
+      <button id="editPaymentMethodsButton" class="menu-btn" onclick="openPaymentMethods()" style="margin-bottom:0;justify-content:center;">
         <span class="menu-icon"><i data-lucide="pencil"></i></span>
         <span class="menu-text">Edit Payment Methods</span>
       </button>
@@ -1130,8 +1333,8 @@ const tg = window.Telegram?.WebApp;
 if (tg) {
   tg.ready();
   tg.expand();
-  tg.setHeaderColor('#000000');
-  tg.setBackgroundColor('#000000');
+  tg.setHeaderColor('#050505');
+  tg.setBackgroundColor('#050505');
   try { if (tg.enableVerticalSwipes) tg.enableVerticalSwipes(); } catch (e) {}
 }
 
@@ -1140,6 +1343,7 @@ const userId = tg?.initDataUnsafe?.user?.id;
 let currentUser = null;
 let currentPhotoUrl = null;
 let appConfig = {};
+let availablePaymentMethods = [];
 let pendingPaymentField = null;
 
 // ============================================================
@@ -1255,7 +1459,7 @@ async function loadUser() {
   document.getElementById('profileName').textContent = data.user.firstName || 'User';
 
   const idSpan = document.getElementById('profileId').querySelector('span');
-  if (idSpan) idSpan.textContent = 'ID: ' + data.user.userId;
+  if (idSpan) idSpan.textContent = String(data.user.userId || userId);
 
   const unSpan = document.getElementById('profileUsername').querySelector('span');
   if (unSpan) unSpan.textContent = data.user.username ? '@' + data.user.username : '@- (Not set)';
@@ -1277,11 +1481,30 @@ async function loadUser() {
     document.getElementById('pJoined').textContent = joinedDate;
   }
 
-  document.getElementById('pStatus').textContent = data.user.isBanned ? 'Banned' : 'Active';
+  const accountStatus = data.user.isBanned ? 'Banned' : 'Active';
+  document.getElementById('pStatus').textContent = accountStatus;
+  const statusBadge = document.getElementById('profileStateBadge');
+  if (statusBadge) {
+    statusBadge.textContent = accountStatus.toUpperCase();
+    statusBadge.closest('.profile-live-badge')?.classList.toggle('banned', !!data.user.isBanned);
+  }
+  const avatarPresence = document.querySelector('.profile-avatar-online');
+  if (avatarPresence) avatarPresence.hidden = !!data.user.isBanned;
 
-  // Referral link
-  const botUsername = appConfig.botUsername || 'TaskEarnBot';
-  document.getElementById('referralCode').textContent = `t.me/${botUsername}?start=ref_${userId}`;
+  // Use the live bot username and build a canonical Telegram deep link.
+  const referralLink = buildReferralLink(appConfig.botUsername, data.user.userId || userId);
+  const referralEl = document.getElementById('referralCode');
+  if (referralLink) {
+    referralEl.href = referralLink;
+    referralEl.dataset.referralUrl = referralLink;
+    referralEl.textContent = referralLink;
+    referralEl.removeAttribute('aria-disabled');
+  } else {
+    referralEl.removeAttribute('href');
+    referralEl.dataset.referralUrl = '';
+    referralEl.textContent = 'Referral link unavailable';
+    referralEl.setAttribute('aria-disabled', 'true');
+  }
 
   await loadProfilePhoto();
   await loadPaymentMethods();
@@ -1353,24 +1576,32 @@ function copyUsername() {
   });
 }
 
+function buildReferralLink(rawBotUsername, referralUserId) {
+  let username = String(rawBotUsername || '').trim();
+  const telegramUrlMatch = username.match(/(?:https?:\/\/)?t\.me\/([^/?#]+)/i);
+  if (telegramUrlMatch) username = telegramUrlMatch[1];
+  username = username.replace(/^@+/, '').split(/[/?#]/)[0].trim();
+  if (!/^[A-Za-z0-9_]{5,32}$/.test(username) || !referralUserId) return '';
+  return `https://t.me/${username}?start=ref_${encodeURIComponent(String(referralUserId))}`;
+}
+
 function copyReferral() {
-  const link = document.getElementById('referralCode').textContent;
-  if (!link) return;
-  navigator.clipboard.writeText('https://' + link).then(() => {
+  const link = document.getElementById('referralCode').dataset.referralUrl;
+  if (!link) { showToast('Referral link unavailable'); return; }
+  navigator.clipboard.writeText(link).then(() => {
     showToast('Referral link copied!');
     haptic('success');
   }).catch(() => showToast('Copy failed'));
 }
 
 function shareReferral() {
-  const link = document.getElementById('referralCode').textContent;
-  const shareUrl = `https://t.me/share/url?url=https://${link}&text=Join Task Earn Bot and earn money!`;
+  const link = document.getElementById('referralCode').dataset.referralUrl;
+  if (!link) { showToast('Referral link unavailable'); return; }
+  const params = new URLSearchParams({ url: link, text: 'Join Task Earn Bot and earn money!' });
+  const shareUrl = `https://t.me/share/url?${params.toString()}`;
 
-  if (tg?.openTelegramLink) {
-    tg.openTelegramLink(shareUrl);
-  } else {
-    window.open(shareUrl, '_blank');
-  }
+  if (tg?.openTelegramLink) tg.openTelegramLink(shareUrl);
+  else window.open(shareUrl, '_blank', 'noopener');
   haptic('light');
 }
 
@@ -1380,29 +1611,32 @@ function shareReferral() {
 async function loadPaymentMethods() {
   if (!userId) return;
   const listEl = document.getElementById('paymentList');
-
   const data = await apiCall(`/miniapp/api/payment-methods/${userId}`);
 
+  const editButton = document.getElementById('editPaymentMethodsButton');
   if (!data.success) {
-    listEl.innerHTML = '<div class="loading">Failed to load</div>';
+    availablePaymentMethods = [];
+    if (editButton) editButton.hidden = true;
+    listEl.innerHTML = '<div class="payment-methods-empty">Payout details could not be loaded. Please try again.</div>';
+    return;
+  }
+
+  availablePaymentMethods = Array.isArray(data.methods) ? data.methods : [];
+  if (editButton) editButton.hidden = availablePaymentMethods.length === 0;
+  if (!availablePaymentMethods.length) {
+    listEl.innerHTML = '<div class="payment-methods-empty">No withdrawal methods are currently active.</div>';
+    renderIcons();
     return;
   }
 
   let html = '';
-  data.methods.forEach(m => {
-    let display = (m.value && m.value !== 'Not Set') ? m.value : 'Not Set';
-    // Map emoji icons to Lucide
-    const iconMap = {
-      '👛': 'wallet',
-      '⚡': 'zap',
-      '🏦': 'landmark',
-      '📧': 'mail',
-      '🎁': 'gift'
-    };
-    const iconName = iconMap[m.icon] || 'circle';
-    html += `<div class="payment-item">
-      <span><i data-lucide="${iconName}"></i> ${escapeHtml(m.name)}</span>
-      <span>${escapeHtml(display)}</span>
+  availablePaymentMethods.forEach(m => {
+    const display = (m.value && m.value !== 'Not Set') ? m.value : 'Not linked yet';
+    const isLinked = display !== 'Not linked yet';
+    const iconName = /^[a-z-]+$/.test(m.icon || '') ? m.icon : 'credit-card';
+    html += `<div class="payment-item ${isLinked ? 'is-linked' : 'is-unlinked'}">
+      <span class="payment-item-method"><i data-lucide="${iconName}"></i><b>${escapeHtml(m.name)}</b></span>
+      <span class="payment-item-value"><span>${escapeHtml(display)}</span><small><i data-lucide="${isLinked ? 'circle-check' : 'circle-alert'}"></i>${isLinked ? 'LINKED' : 'SET UP'}</small></span>
     </div>`;
   });
 
@@ -1417,26 +1651,37 @@ function openPaymentMethods() {
   if (!currentUser) return;
 
   const listEl = document.getElementById('paymentUpdateList');
-  const fields = [
-    { key: 'walletAccount', icon: 'wallet', name: 'Wallet ID', value: currentUser.walletAccount },
-    { key: 'upiId', icon: 'zap', name: 'UPI ID', value: currentUser.upiId },
-    { key: 'bankAccNo', icon: 'landmark', name: 'Bank Account', value: currentUser.bankAccNo },
-    { key: 'bankIfsc', icon: 'hash', name: 'IFSC Code', value: currentUser.bankIfsc },
-    { key: 'amazonEmail', icon: 'mail', name: 'Amazon Email', value: currentUser.amazonEmail },
-    { key: 'redeemCodeAddr', icon: 'gift', name: 'Redeem Code', value: currentUser.redeemCodeAddr }
-  ];
-
-  let html = '';
-  fields.forEach(f => {
-    let display = (f.value && f.value !== 'Not Set') ? f.value : 'Not Set';
-    html += `<button class="menu-btn" onclick="openPaymentEdit('${f.key}', '${escapeHtml(f.name)}')">
-      <span class="menu-icon"><i data-lucide="${f.icon}"></i></span>
-      <span class="menu-text">${escapeHtml(f.name)} — ${escapeHtml(display)}</span>
-      <span class="menu-arrow"><i data-lucide="chevron-right"></i></span>
-    </button>`;
+  const fieldsByDetailsType = {
+    upi: [{ key: 'upiId', icon: 'zap', name: 'UPI ID', value: currentUser.upiId }],
+    bank: [
+      { key: 'bankAccNo', icon: 'landmark', name: 'Bank account number', value: currentUser.bankAccNo },
+      { key: 'bankIfsc', icon: 'hash', name: 'Bank IFSC code', value: currentUser.bankIfsc }
+    ],
+    wallet: [{ key: 'walletAccount', icon: 'wallet', name: 'Wallet ID', value: currentUser.walletAccount || currentUser.walletNumber }],
+    amazon: [{ key: 'amazonEmail', icon: 'mail', name: 'Amazon Pay email', value: currentUser.amazonEmail }],
+    redeem: [{ key: 'redeemCodeAddr', icon: 'gift', name: 'Redeem code address', value: currentUser.redeemCodeAddr }]
+  };
+  const fields = [];
+  const seen = new Set();
+  availablePaymentMethods.forEach(method => {
+    (fieldsByDetailsType[method.detailsKey] || []).forEach(field => {
+      if (!seen.has(field.key)) { seen.add(field.key); fields.push(field); }
+    });
   });
 
-  listEl.innerHTML = html;
+  if (!fields.length) {
+    listEl.innerHTML = '<div class="payment-methods-empty">There are no active payout details to edit.</div>';
+  } else {
+    listEl.innerHTML = fields.map(f => {
+      const display = (f.value && f.value !== 'Not Set') ? f.value : 'Not linked';
+      return `<button class="payment-edit-option" type="button" onclick="openPaymentEdit('${f.key}', '${escapeHtml(f.name)}')">
+        <span class="payment-edit-icon"><i data-lucide="${f.icon}"></i></span>
+        <span class="payment-edit-copy"><b>${escapeHtml(f.name)}</b><small>${escapeHtml(display)}</small></span>
+        <i data-lucide="chevron-right" class="payment-edit-arrow"></i>
+      </button>`;
+    }).join('');
+  }
+
   document.getElementById('paymentModal').classList.add('active');
   renderIcons();
   haptic('light');
