@@ -69,9 +69,10 @@ Mini App page URLs: `/miniapp` (home), `/miniapp/task`, `/miniapp/pay`, `/miniap
 Health check: `/health`.
 
 The owner-only **Telegram Account Manager** is inside the Admin Mini App under **TG Accounts**.
+The private-chat `/admin` panel also shows a direct Web App button at the top, opening that tab.
 Create API ID/Hash at `my.telegram.org`, save them there, then use phone + Telegram code
-(and 2-Step Verification password if prompted) or import a StringSession. Linked sessions
-are encrypted in MongoDB and can be activated after a server restart from that tab.
+(and 2-Step Verification password/email code if prompted) or import a StringSession. Linked
+sessions are encrypted in MongoDB and can be activated after a server restart from that tab.
 
 ## Security notes (v3.0.0)
 

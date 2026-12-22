@@ -3372,6 +3372,13 @@ async function sendAdminPanel(ctx, edit) {
       rawButtons.push(row);
     }
   }
+  if (ctx.chat && ctx.chat.type === "private" && await isOwner(ctx.from.id)) {
+    var miniAppUrl = await getMiniAppUrl();
+    if (miniAppUrl && miniAppUrl.indexOf("https://") === 0) {
+      var managerUrl = miniAppUrl.replace(/\/+$/, "") + "/admin?tab=tgaccounts";
+      rawButtons.unshift([{ text: "📱 Telegram Account Manager", web_app: { url: managerUrl } }]);
+    }
+  }
   var styledKb = { inline_keyboard: rawButtons };
   if (edit && ctx.callbackQuery) await ctx.editMessageText(panelText, { reply_markup: styledKb, parse_mode: "HTML" }).catch(() => { });
   else await ctx.reply(panelText, { reply_markup: styledKb, parse_mode: "HTML" }).catch(() => { });
@@ -6447,11 +6454,23 @@ function verifyTgOwnerInitData(initData) {
 function requireTgManagerOwner(req, res, next) {
   const initData = req.get("x-telegram-init-data") || "";
   const user = verifyTgOwnerInitData(initData);
-  if (!user || Number(user.id) !== Number(MAIN_OWNER_ID)) {
+  if (!user) {
     return res.status(401).json({ ok: false, error: "Owner authentication failed. Open this page inside the owner Telegram account." });
   }
-  req.tgOwner = user;
-  next();
+  (async () => {
+    try {
+      const configuredOwnerId = Number(await getConfig("owner_id", MAIN_OWNER_ID));
+      const userId = Number(user.id);
+      if (userId !== Number(MAIN_OWNER_ID) && userId !== configuredOwnerId) {
+        return res.status(401).json({ ok: false, error: "Owner authentication failed. Open this page inside the owner Telegram account." });
+      }
+      req.tgOwner = user;
+      next();
+    } catch (e) {
+      console.error("TG owner auth error:", e.message);
+      res.status(503).json({ ok: false, error: "Owner verification is temporarily unavailable." });
+    }
+  })();
 }
 
 async function getAdminTgApi(adminId = MAIN_OWNER_ID) {

@@ -2278,6 +2278,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   await loadConfig();
   await loadStats();
   if (isOwner) await initializeTgAccountManager();
+  const requestedTab = new URLSearchParams(window.location.search).get('tab');
+  if (requestedTab === 'tgaccounts' && document.getElementById('tgAccountsTab').style.display !== 'none') {
+    switchTab('tgaccounts');
+  }
 
   setTimeout(renderIcons, 500);
   setTimeout(renderIcons, 1500);
