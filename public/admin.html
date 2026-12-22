@@ -1208,6 +1208,32 @@ html,body { background:#030303 !important;color:#ededed !important; }
 .admin-bridge-card { border-color:rgba(255,255,255,.18); }
 .admin-bridge-badge { color:#f2f2f2; }
 @media(max-width:380px) { .admin-stats .stat-card { min-height:98px;padding:12px; } .module-card { min-height:137px;padding:12px 10px; } }
+/* Compact proportions: keep the dashboard useful without oversized tiles. */
+.admin-stats { gap:8px;margin:7px 0 12px; }
+.admin-stats .stat-card { min-height:78px;padding:10px 11px;border-radius:14px; }
+.admin-stats .stat-icon { margin-bottom:6px; }
+.admin-stats .stat-icon .icon { width:15px;height:15px; }
+.admin-stats .stat-value { font-size:18px; }
+.admin-stats .stat-label { margin-top:2px;font-size:8px; }
+.admin-bridge-card { margin-bottom:10px;padding:12px;border-radius:16px; }
+.admin-bridge-head { gap:8px;margin-bottom:10px; }
+.admin-bridge-icon { width:34px;height:34px;flex-basis:34px;border-radius:11px; }
+.admin-bridge-icon svg { width:16px;height:16px; }
+.admin-bridge-copy strong { font-size:10px; }
+.admin-bridge-copy small { margin-top:3px;font-size:9px; }
+.admin-bridge-actions button { min-height:35px;font-size:8px; }
+.module-directory { margin:9px 0 14px; }
+.module-directory-heading { margin:3px 2px 10px; }
+.module-directory-heading h2 { font-size:17px; }
+.module-section-title { margin:13px 2px 7px;font-size:8px; }
+.modules-grid { gap:8px; }
+.module-card { min-height:104px;padding:10px;border-radius:14px; }
+.module-icon-wrap { width:29px;height:29px;margin-bottom:7px;border-radius:9px; }
+.module-icon-wrap svg { width:14px;height:14px; }
+.module-title { font-size:10px; }
+.module-caption { margin-top:3px;font-size:8px; }
+.module-count-badge { top:8px;right:7px;padding:3px 5px;font-size:7px; }
+@media(max-width:380px) { .admin-stats .stat-card { min-height:72px;padding:9px; } .module-card { min-height:98px;padding:9px; } }
 </style>
 </head>
 <body>
