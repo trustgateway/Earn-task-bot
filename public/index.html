@@ -795,7 +795,7 @@ html,body { background:#030303 !important;color:#eee !important; }
 .notification-button svg { width:17px;height:17px;stroke:#eee; }
 .notification-button:active { transform:scale(.94); }
 .notification-dot { position:absolute;top:6px;right:6px;width:8px;height:8px;border:1.5px solid #090909;border-radius:50%;background:#ff3b45;box-shadow:0 0 9px rgba(255,59,69,.75); }
-.member-card { perspective:1200px;min-height:286px;margin:0 0 13px; }
+.member-card { perspective:1200px;min-height:286px;margin:0 0 13px;touch-action:pan-y; }
 .member-card-inner { position:relative;min-height:286px;transform-style:preserve-3d;transition:transform .72s cubic-bezier(.2,.75,.25,1); }
 .member-card-inner.is-flipped { transform:rotateY(180deg); }
 .member-card-face { position:absolute;inset:0;min-height:286px;padding:15px;border:1px solid rgba(255,255,255,.17);border-radius:21px;background:radial-gradient(ellipse at 0 0,rgba(255,255,255,.13),transparent 53%),radial-gradient(ellipse at 100% 100%,rgba(255,255,255,.045),transparent 48%),linear-gradient(145deg,rgba(25,25,25,.97),rgba(4,4,4,.99));backdrop-filter:blur(24px) saturate(130%);-webkit-backdrop-filter:blur(24px) saturate(130%);box-shadow:inset 0 1px rgba(255,255,255,.15),0 18px 38px rgba(0,0,0,.56);backface-visibility:hidden;-webkit-backface-visibility:hidden;overflow:hidden; }
@@ -830,7 +830,35 @@ html,body { background:#030303 !important;color:#eee !important; }
 .member-card-actions .addfund-btn .icon,.member-card-actions .withdraw-btn .icon { width:14px;height:14px;stroke:#111; }
 .member-card-actions .withdraw-btn { background:rgba(255,255,255,.075);color:#f2f2f2;border-color:rgba(255,255,255,.19); }
 .member-card-actions .withdraw-btn .icon { stroke:#eee; }
+.withdraw-modal { background:rgba(0,0,0,.9); }
+.withdraw-modal-content { border:1px solid rgba(255,255,255,.17);border-bottom:0;background:radial-gradient(ellipse at 0 0,rgba(255,255,255,.09),transparent 52%),linear-gradient(155deg,rgba(20,20,20,.99),rgba(3,3,3,.995));box-shadow:0 -14px 54px rgba(255,255,255,.035),0 -24px 80px rgba(0,0,0,.94),inset 0 1px rgba(255,255,255,.11); }
+.withdraw-modal-content::before { background:rgba(255,255,255,.35); }
+.withdraw-modal-content .modal-title { background:linear-gradient(135deg,#fff,#bdbdbd);-webkit-background-clip:text;background-clip:text;filter:drop-shadow(0 0 12px rgba(255,255,255,.15)); }
+.withdraw-modal-content .modal-title .icon,.withdraw-modal-content .modal-section-title .icon { stroke:#eee; }
+.withdraw-modal-content .modal-section-title { color:#aaa; }
+.withdraw-modal-content .modal-section-title::after { background:linear-gradient(90deg,rgba(255,255,255,.2),transparent); }
+.withdraw-modal-content .modal-method-btn { border-color:rgba(255,255,255,.13);background:linear-gradient(145deg,rgba(255,255,255,.06),rgba(255,255,255,.015));color:#ddd; }
+.withdraw-modal-content .modal-method-btn .mi .icon { stroke:#bbb; }
+.withdraw-modal-content .modal-method-btn.selected { border-color:rgba(255,255,255,.46);background:linear-gradient(145deg,rgba(255,255,255,.14),rgba(255,255,255,.045));color:#fff;box-shadow:0 0 20px rgba(255,255,255,.08),inset 0 1px rgba(255,255,255,.1); }
+.withdraw-modal-content .modal-method-btn.selected .mi .icon { stroke:#fff;filter:drop-shadow(0 0 8px rgba(255,255,255,.25)); }
+.withdraw-modal-content .modal-amount-wrap,.withdraw-modal-content .modal-link-input { border-color:rgba(255,255,255,.15);background:rgba(0,0,0,.46);color:#f5f5f5; }
+.withdraw-modal-content .modal-amount-wrap .rupee,.withdraw-modal-content .modal-amount-wrap input { color:#fff; }
+.withdraw-modal-content .modal-max-btn,.withdraw-modal-content .modal-quick-amounts button,.withdraw-modal-content .modal-link-save { border-color:rgba(255,255,255,.16);background:rgba(255,255,255,.07);color:#eee; }
+.withdraw-modal-content .modal-quick-amounts button.selected { border-color:rgba(255,255,255,.5);background:rgba(255,255,255,.16);color:#fff; }
+.withdraw-modal-content .modal-amount-info,.withdraw-modal-content .modal-balance-label { color:#999; }
+.withdraw-modal-content .modal-amount-info b,.withdraw-modal-content .modal-balance-value { color:#f3f3f3; }
+.withdraw-modal-content .modal-success-icon { border-color:rgba(255,255,255,.23);background:rgba(255,255,255,.08);color:#fff; }
+.withdraw-modal-content .modal-success-icon svg { stroke:#fff; }
+.withdraw-modal-content .modal-success-amount-box { border-color:rgba(255,255,255,.14);background:rgba(255,255,255,.045); }
+.withdraw-modal-content .modal-success-amount-value { color:#fff; }
 .home-withdraw-min { position:relative;z-index:1;margin-top:7px;color:#888;font-size:8px;text-align:center; }
+.withdraw-swipe { --swipe-progress:0%;position:relative;display:flex;align-items:center;height:58px;margin-top:16px;padding:5px;border:1px solid rgba(255,255,255,.17);border-radius:16px;background:linear-gradient(120deg,rgba(255,255,255,.095),rgba(255,255,255,.025));box-shadow:inset 0 1px rgba(255,255,255,.08),0 10px 22px rgba(0,0,0,.24);overflow:hidden;touch-action:pan-y;user-select:none; }
+.withdraw-swipe::before { content:"";position:absolute;inset:0 auto 0 0;width:var(--swipe-progress);background:linear-gradient(90deg,rgba(255,255,255,.16),rgba(255,255,255,.025));pointer-events:none; }
+.withdraw-swipe-label { position:absolute;inset:0;display:grid;place-items:center;color:#ddd;font-size:10px;font-weight:850;letter-spacing:1.8px;pointer-events:none; }
+.withdraw-swipe-thumb { position:relative;z-index:1;display:grid;place-items:center;width:46px;height:46px;flex:0 0 46px;padding:0;border:1px solid rgba(255,255,255,.82);border-radius:12px;background:linear-gradient(145deg,#fafafa,#c9c9c9);color:#111;box-shadow:0 5px 15px rgba(0,0,0,.35),inset 0 1px rgba(255,255,255,.8);touch-action:none; }
+.withdraw-swipe-thumb svg { width:19px;height:19px;stroke:#111; }
+.withdraw-swipe-thumb:disabled { opacity:.72; }
+.withdraw-swipe.is-complete { border-color:rgba(255,255,255,.46); }
 .member-back-content { position:relative;z-index:1;display:flex;flex-direction:column;gap:7px;margin-top:21px; }
 .member-back-label { color:#929292;font-size:8px;font-weight:850;letter-spacing:1.4px; }
 .member-back-content strong { overflow:hidden;color:#f5f5f5;font-size:17px;text-overflow:ellipsis;white-space:nowrap; }
@@ -914,14 +942,13 @@ html,body { background:#030303 !important;color:#eee !important; }
     </header>
 
     <!-- COMBINED FLIPPABLE ID + BALANCE CARD -->
-    <section class="member-card" aria-label="Member identity and balance card">
+    <section class="member-card" id="memberCardSwipeArea" aria-label="Member card. Swipe horizontally to view account details; vertical scrolling remains enabled." tabindex="0">
       <div class="member-card-inner" id="memberCardInner">
         <article class="member-card-face member-card-front glass">
           <div class="member-card-topline">
             <div class="member-card-brand"><span class="member-card-chip"><i data-lucide="shield-check"></i></span><span><b>TASK EARN</b><small>PREMIUM MEMBER</small></span></div>
             <div class="member-card-tools">
               <button class="refresh-icon-btn" onclick="refreshBalance()" id="refreshBtn" aria-label="Refresh balance"><i data-lucide="refresh-cw" class="icon"></i></button>
-              <button class="member-card-flip" type="button" onclick="flipMemberCard()" aria-label="Flip member card"><i data-lucide="rotate-3d"></i></button>
             </div>
           </div>
           <div class="member-identity-row">
@@ -948,8 +975,7 @@ html,body { background:#030303 !important;color:#eee !important; }
 
         <article class="member-card-face member-card-back glass">
           <div class="member-card-topline">
-            <div class="member-card-brand"><span class="member-card-chip"><i data-lucide="scan-line"></i></span><span><b>MEMBER DETAILS</b><small>SECURE ACCOUNT CARD</small></span></div>
-            <button class="member-card-flip" type="button" onclick="flipMemberCard()" aria-label="Flip card back"><i data-lucide="rotate-3d"></i></button>
+            <div class="member-card-brand"><span class="member-card-chip"><i data-lucide="scan-line"></i></span><span><b>MEMBER DETAILS</b><small>SWIPE BACK TO HOME</small></span></div>
           </div>
           <div class="member-back-content">
             <span class="member-back-label">ACCOUNT HOLDER</span>
@@ -1126,11 +1152,11 @@ html,body { background:#030303 !important;color:#eee !important; }
         <button onclick="modalSetAmount(1000, this)">₹1000</button>
       </div>
 
-      <!-- Submit -->
-      <button class="modal-submit-btn" id="modalSubmitBtn" onclick="modalSubmitWithdraw()">
-        <i data-lucide="send"></i>
-        <span>Confirm Withdrawal</span>
-      </button>
+      <!-- Swipe to confirm -->
+      <div class="withdraw-swipe" id="withdrawSwipeTrack" aria-label="Swipe to confirm withdrawal">
+        <span class="withdraw-swipe-label">SWIPE TO WITHDRAW</span>
+        <button class="withdraw-swipe-thumb" id="modalSubmitBtn" type="button" aria-label="Swipe right to confirm withdrawal" onpointerdown="startWithdrawSwipe(event)" onkeydown="handleWithdrawSwipeKey(event)"><i data-lucide="arrow-right"></i></button>
+      </div>
 
     </div>
 
@@ -1201,6 +1227,10 @@ let userSavedDetails = {};
 let appConfig = {};
 let withdrawMethodList = [];
 let addFundEnabled = true;
+let withdrawSwipePointerId = null;
+let withdrawSwipeStartX = 0;
+let withdrawSwipeOffset = 0;
+let withdrawSwipeSubmitting = false;
 let notificationItems = [];
 let notificationPanelOpen = false;
 let notificationTouchStart = null;
@@ -1300,9 +1330,40 @@ function flipMemberCard() {
   const card = document.getElementById('memberCardInner');
   if (!card) return;
   card.classList.toggle('is-flipped');
-  const flipped = card.classList.contains('is-flipped');
-  document.querySelectorAll('.member-card-flip').forEach(button => button.setAttribute('aria-pressed', String(flipped)));
   haptic('light');
+}
+
+function attachMemberCardSwipe() {
+  const area = document.getElementById('memberCardSwipeArea');
+  if (!area || area.dataset.swipeReady) return;
+  area.dataset.swipeReady = 'true';
+  let startX = 0;
+  let startY = 0;
+  let started = false;
+  area.addEventListener('pointerdown', event => {
+    if (event.target.closest('button, a, input')) { started = false; return; }
+    startX = event.clientX;
+    startY = event.clientY;
+    started = true;
+  }, { passive: true });
+  area.addEventListener('pointerup', event => {
+    if (!started) return;
+    started = false;
+    const dx = event.clientX - startX;
+    const dy = event.clientY - startY;
+    if (Math.abs(dx) < 42 || Math.abs(dx) < Math.abs(dy) * 1.35) return;
+    const card = document.getElementById('memberCardInner');
+    const flipped = card.classList.contains('is-flipped');
+    if ((dx < 0 && !flipped) || (dx > 0 && flipped)) flipMemberCard();
+  }, { passive: true });
+  area.addEventListener('keydown', event => {
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      const card = document.getElementById('memberCardInner');
+      const flipped = card.classList.contains('is-flipped');
+      if ((event.key === 'ArrowLeft' && !flipped) || (event.key === 'ArrowRight' && flipped)) flipMemberCard();
+    }
+  });
 }
 
 function updateNotificationBadge(count) {
@@ -1641,6 +1702,7 @@ async function refreshBalance() {
 // ============================================================
 function openWithdrawModal() {
   haptic('light');
+  resetWithdrawSwipe();
 
   document.getElementById('withdrawFormView').style.display = 'block';
   document.getElementById('withdrawSuccessView').classList.remove('active');
@@ -1835,6 +1897,67 @@ function modalSetMax() {
 }
 
 // ============================================================
+// ↔️ SWIPE TO CONFIRM WITHDRAWAL
+// ============================================================
+function startWithdrawSwipe(event) {
+  const track = document.getElementById('withdrawSwipeTrack');
+  const thumb = document.getElementById('modalSubmitBtn');
+  if (!track || !thumb || thumb.disabled || withdrawSwipeSubmitting) return;
+  event.preventDefault();
+  withdrawSwipePointerId = event.pointerId;
+  withdrawSwipeStartX = event.clientX - withdrawSwipeOffset;
+  thumb.setPointerCapture?.(event.pointerId);
+  thumb.addEventListener('pointermove', moveWithdrawSwipe);
+  thumb.addEventListener('pointerup', endWithdrawSwipe, { once: true });
+  thumb.addEventListener('pointercancel', endWithdrawSwipe, { once: true });
+}
+
+function moveWithdrawSwipe(event) {
+  if (event.pointerId !== withdrawSwipePointerId || withdrawSwipeSubmitting) return;
+  const track = document.getElementById('withdrawSwipeTrack');
+  const thumb = document.getElementById('modalSubmitBtn');
+  const maxOffset = Math.max(0, track.clientWidth - thumb.offsetWidth - 10);
+  withdrawSwipeOffset = Math.max(0, Math.min(maxOffset, event.clientX - withdrawSwipeStartX));
+  thumb.style.transform = `translateX(${withdrawSwipeOffset}px)`;
+  track.style.setProperty('--swipe-progress', `${Math.min(100, (withdrawSwipeOffset / Math.max(maxOffset, 1)) * 100)}%`);
+  if (maxOffset > 0 && withdrawSwipeOffset >= maxOffset * 0.82) {
+    withdrawSwipeSubmitting = true;
+    track.classList.add('is-complete');
+    thumb.removeEventListener('pointermove', moveWithdrawSwipe);
+    haptic('light');
+    modalSubmitWithdraw();
+  }
+}
+
+function endWithdrawSwipe(event) {
+  if (event.pointerId !== withdrawSwipePointerId) return;
+  const thumb = document.getElementById('modalSubmitBtn');
+  thumb?.removeEventListener('pointermove', moveWithdrawSwipe);
+  withdrawSwipePointerId = null;
+  if (!withdrawSwipeSubmitting) resetWithdrawSwipe();
+}
+
+function resetWithdrawSwipe() {
+  const track = document.getElementById('withdrawSwipeTrack');
+  const thumb = document.getElementById('modalSubmitBtn');
+  withdrawSwipeOffset = 0;
+  withdrawSwipePointerId = null;
+  withdrawSwipeSubmitting = false;
+  if (track) {
+    track.style.setProperty('--swipe-progress', '0%');
+    track.classList.remove('is-complete');
+  }
+  if (thumb) thumb.style.transform = '';
+}
+
+function handleWithdrawSwipeKey(event) {
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    modalSubmitWithdraw();
+  }
+}
+
+// ============================================================
 // ✅ SUBMIT WITHDRAWAL
 // ============================================================
 async function modalSubmitWithdraw() {
@@ -1846,6 +1969,7 @@ async function modalSubmitWithdraw() {
   if (isNaN(amount) || amount <= 0) {
     showToast('Enter a valid amount');
     haptic('error');
+    resetWithdrawSwipe();
     return;
   }
 
@@ -1853,6 +1977,7 @@ async function modalSubmitWithdraw() {
   if (!methodSettings) {
     showToast('No active withdrawal methods are available');
     haptic('error');
+    resetWithdrawSwipe();
     return;
   }
   const methodMin = methodSettings.useGlobalLimits === false ? (Number(methodSettings.minAmount) || 0) : (Number(methodSettings.minAmount) > 0 ? Number(methodSettings.minAmount) : minWithdraw);
@@ -1861,24 +1986,28 @@ async function modalSubmitWithdraw() {
   if (amount < methodMin) {
     showToast(`Minimum withdrawal is ₹${methodMin}`);
     haptic('error');
+    resetWithdrawSwipe();
     return;
   }
 
   if (methodMax > 0 && amount > methodMax) {
     showToast(`Maximum withdrawal is ₹${methodMax}`);
     haptic('error');
+    resetWithdrawSwipe();
     return;
   }
 
   if (amount > userBalance) {
     showToast(`Insufficient balance. Available: ₹${userBalance.toFixed(2)}`);
     haptic('error');
+    resetWithdrawSwipe();
     return;
   }
 
   if (!selectedMethod) {
     showToast('Select payment method');
     haptic('error');
+    resetWithdrawSwipe();
     return;
   }
 
@@ -1886,6 +2015,7 @@ async function modalSubmitWithdraw() {
   if (!details) {
     showToast('Please link this method first');
     haptic('error');
+    resetWithdrawSwipe();
     return;
   }
 
@@ -1914,6 +2044,7 @@ async function modalSubmitWithdraw() {
       btn.disabled = false;
       btn.innerHTML = originalHtml;
       renderIcons();
+      resetWithdrawSwipe();
     }
   } catch (e) {
     showToast('Network error');
@@ -1921,6 +2052,7 @@ async function modalSubmitWithdraw() {
     btn.disabled = false;
     btn.innerHTML = originalHtml;
     renderIcons();
+    resetWithdrawSwipe();
   }
 }
 
@@ -1969,6 +2101,7 @@ function viewAllHistory() {
 // ============================================================
 document.addEventListener('DOMContentLoaded', async () => {
   forceScrollEnable();
+  attachMemberCardSwipe();
   renderIcons();
 
   if (!userId) {

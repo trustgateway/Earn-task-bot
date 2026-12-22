@@ -431,6 +431,22 @@
 .confirm-btn-ok:active {
   transform: scale(0.97);
 }
+/* Premium obsidian glass task surface */
+.app .task-card { border:1px solid rgba(255,255,255,.14);background:radial-gradient(ellipse at 0 0,rgba(255,255,255,.075),transparent 54%),linear-gradient(145deg,rgba(24,24,24,.96),rgba(5,5,5,.98));box-shadow:0 12px 28px rgba(0,0,0,.42),inset 0 1px rgba(255,255,255,.08);backdrop-filter:blur(22px) saturate(130%); }
+.app .task-card:active,.app .task-card.selected { border-color:rgba(255,255,255,.38);background:linear-gradient(145deg,rgba(34,34,34,.98),rgba(8,8,8,.98));box-shadow:0 0 24px rgba(255,255,255,.08),inset 0 1px rgba(255,255,255,.12); }
+.app .task-card.completed { border-color:rgba(255,255,255,.2); }
+.app .task-title,.app .task-reward { color:#f3f3f3 !important;text-shadow:none; }
+.app .task-type-badge,.app .task-expiry-badge { color:#ccc !important;background:rgba(255,255,255,.055) !important;border-color:rgba(255,255,255,.13) !important; }
+.app .task-btn,.app .task-open-btn,.app .task-submit-btn,.app .btn-primary { border:1px solid rgba(255,255,255,.23) !important;background:linear-gradient(135deg,#f4f4f4,#cfcfcf) !important;color:#111 !important;box-shadow:0 7px 18px rgba(0,0,0,.3),inset 0 1px rgba(255,255,255,.8); }
+.app .task-btn svg,.app .task-open-btn svg,.app .task-submit-btn svg,.app .btn-primary svg { stroke:#111 !important; }
+.app .task-detail-icon { border:1px solid rgba(255,255,255,.2);background:linear-gradient(145deg,rgba(255,255,255,.14),rgba(255,255,255,.035));box-shadow:0 0 26px rgba(255,255,255,.08); }
+.app .task-detail-icon svg,.app .task-detail-reward { color:#f4f4f4 !important;stroke:#f4f4f4 !important; }
+.app .task-detail-title { color:#fff !important; }
+.app .task-detail-desc,.app .task-detail-row { border-color:rgba(255,255,255,.1) !important;background-color:rgba(255,255,255,.025) !important;color:#bbb !important; }
+.app .task-detail-label,.app .task-detail-value { color:#ccc !important; }
+#taskModal .modal-content,#uploadModal .modal-content,#referModal .modal-content { border:1px solid rgba(255,255,255,.16);background:radial-gradient(ellipse at 0 0,rgba(255,255,255,.09),transparent 55%),linear-gradient(145deg,rgba(22,22,22,.98),rgba(4,4,4,.99));box-shadow:0 22px 55px rgba(0,0,0,.62),inset 0 1px rgba(255,255,255,.1);backdrop-filter:blur(24px) saturate(135%); }
+#uploadModal .upload-preview { border:1px dashed rgba(255,255,255,.23);background:rgba(255,255,255,.035); }
+#uploadModal .btn-secondary,#uploadModal .cancel-btn,#referModal .cancel-btn,#taskModal .cancel-btn { border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.055);color:#eee; }
 </style>
 </head>
 <body>
@@ -670,9 +686,9 @@ function isExpired(expiresAt) {
 // ============================================================
 // 📋 LOAD TASKS
 // ============================================================
-async function loadTasks() {
+async function loadTasks(silent = false) {
   const listEl = document.getElementById('taskList');
-  listEl.innerHTML = '<div class="loading">Loading tasks...</div>';
+  if (!silent) listEl.innerHTML = '<div class="loading">Loading tasks...</div>';
 
   try {
     const res = await fetch('/miniapp/api/tasks');
@@ -964,6 +980,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   await loadTasks();
+  // Pick up approvals made from the bot/channel while this Mini App remains open.
+  window.setInterval(() => { if (!document.hidden) loadTasks(true); }, 20000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) loadTasks(true); });
 
   document.getElementById('referInput')?.addEventListener('keypress', (e) => {
     if (e.key === 'Enter') submitRefer();

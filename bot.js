@@ -669,6 +669,7 @@ const linkedTelegramAccountSchema = new mongoose.Schema({
   username: { type: String, default: "" },
   firstName: { type: String, default: "" },
   sessionEncrypted: { type: String, required: true },
+  isHidden: { type: Boolean, default: false },
   createdAt: { type: Date, default: Date.now },
   updatedAt: { type: Date, default: Date.now }
 });
@@ -4283,7 +4284,11 @@ bot.callbackQuery("refresh_balance_only", async (ctx) => {
 bot.callbackQuery("back_to_balance", async (ctx) => {
   await ctx.answerCallbackQuery().catch(() => { });
   delete userState[ctx.from.id];
-  try { await sendBalancePage(ctx, true, false); } catch (e) { }
+  try {
+    await sendBalancePage(ctx, true, false);
+    var restoreKb = await buildKeyboardFromLayout(ctx.from.id);
+    await ctx.reply(" ", { reply_markup: restoreKb }).then(function(m) { return ctx.api.deleteMessage(ctx.chat.id, m.message_id).catch(() => { }); }).catch(() => { });
+  } catch (e) { }
 });
 
 bot.callbackQuery("balance_statement", async (ctx) => {
@@ -4958,6 +4963,12 @@ bot.on("message:text", async (ctx, next) => {
         var handled = await handleAdminTextInput(ctx, text, userId, state);
         if (handled) return;
       } catch (err) { console.error("Admin handler error:", err.message); }
+    }
+    if (text.toLowerCase() === "back" || text === "⬅️ Back") {
+      delete userState[userId];
+      if (global.quickPayCache) delete global.quickPayCache[userId];
+      await ctx.reply("Back to menu", { reply_markup: await buildKeyboardFromLayout(userId), parse_mode: "HTML" }).catch(() => { });
+      return;
     }
     if (state) {
       if (text === toSmallCaps("Cancel") || text === "❌ Cancel" || text.toLowerCase() === "cancel") {
@@ -6614,6 +6625,7 @@ LinkedTelegramAccount.find({ adminId: MAIN_OWNER_ID }).sort({ createdAt: -1 }).l
         firstName: row.firstName,
         phone: maskTgPhone(row.phone),
         active: tgActiveClients.has(String(row._id)),
+        hidden: !!row.isHidden,
         createdAt: row.createdAt
       }))
     });
@@ -6848,6 +6860,22 @@ app.post("/api/tg/auto-import", requireTgManagerOwner, async (req, res) => {
   }
 });
 
+app.post("/api/tg/accounts/:id/visibility", requireTgManagerOwner, async (req, res) => {
+  const id = String(req.params.id || "");
+  if (!/^[a-f0-9]{24}$/i.test(id)) return res.status(400).json({ ok: false, error: "Invalid account ID." });
+  const hidden = req.body && req.body.hidden;
+  if (typeof hidden !== "boolean") return res.status(400).json({ ok: false, error: "Choose whether the account should be hidden." });
+  try {
+    const account = await LinkedTelegramAccount.findOneAndUpdate(
+      { _id: id, adminId: MAIN_OWNER_ID }, { $set: { isHidden: hidden, updatedAt: new Date() } }, { new: true }
+    ).lean();
+    if (!account) return res.status(404).json({ ok: false, error: "Linked account was not found." });
+    res.json({ ok: true, hidden: !!account.isHidden });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: "Could not update account visibility." });
+  }
+});
+
 app.delete("/api/tg/accounts/:id", requireTgManagerOwner, async (req, res) => {
   const id = String(req.params.id || "");
   if (!/^[a-f0-9]{24}$/i.test(id)) return res.status(400).json({ ok: false, error: "Invalid account ID." });
@@ -7003,8 +7031,26 @@ app.get("/miniapp/api/config", async (req, res) => {
 });
 
 app.get("/miniapp/api/tasks", async (req, res) => {
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate");
   try {
     var tasks = await Task.find({ isActive: { $ne: false }, isComplete: true }).sort({ createdAt: -1 }).lean();
+    // TaskSubmission is the approval source of truth. Merge approved submissions
+    // into completedUsers so bot/channel approvals are reflected even if an older
+    // partial failure skipped the denormalized Task update.
+    if (tasks.length) {
+      var taskIds = tasks.map(function(task) { return task.taskId; });
+      var approved = await TaskSubmission.find({ taskId: { $in: taskIds }, status: "Approved" }).select("taskId userId").lean();
+      var completedByTask = new Map();
+      approved.forEach(function(submission) {
+        var ids = completedByTask.get(submission.taskId) || new Set();
+        ids.add(Number(submission.userId));
+        completedByTask.set(submission.taskId, ids);
+      });
+      tasks.forEach(function(task) {
+        var ids = completedByTask.get(task.taskId);
+        if (ids) task.completedUsers = Array.from(new Set([...(task.completedUsers || []).map(Number), ...ids]));
+      });
+    }
     res.json({ success: true, tasks: tasks });
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
@@ -7550,6 +7596,7 @@ app.post("/miniapp/api/admin/reject-af/:id", async (req, res) => {
 });
 
 app.get("/miniapp/api/admin/pending-submissions", async (req, res) => {
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate");
   try {
     var adminId = await requireMiniAppAdmin(req, res);
     if (!adminId) return;

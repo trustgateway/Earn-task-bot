@@ -1405,6 +1405,7 @@ html,body { background:#030303 !important;color:#ededed !important; }
           <button class="module-card" type="button" onclick="switchTab('withdrawals')"><span class="module-icon-wrap"><i data-lucide="arrow-up-circle"></i></span><span class="module-title">Withdrawals</span><span class="module-caption">Review payout requests</span><span class="module-count-badge" id="moduleWdCount">0 pending</span></button>
           <button class="module-card" type="button" onclick="switchTab('addfunds')"><span class="module-icon-wrap"><i data-lucide="circle-dollar-sign"></i></span><span class="module-title">Add Funds</span><span class="module-caption">Verify deposit requests</span><span class="module-count-badge" id="moduleAfCount">0 pending</span></button>
           <button class="module-card" type="button" onclick="switchTab('submissions')"><span class="module-icon-wrap"><i data-lucide="clipboard-check"></i></span><span class="module-title">Task Reviews</span><span class="module-caption">Approve user submissions</span><span class="module-count-badge" id="moduleSubCount">0 pending</span></button>
+          <button class="module-card" type="button" onclick="switchTab('taskmanager')"><span class="module-icon-wrap"><i data-lucide="list-plus"></i></span><span class="module-title">Manage Tasks</span><span class="module-caption">Create and review Mini App tasks</span></button>
           <button class="module-card" type="button" onclick="switchTab('users')"><span class="module-icon-wrap"><i data-lucide="users-round"></i></span><span class="module-title">Users</span><span class="module-caption">Search and manage users</span><span class="module-count-badge" id="moduleUsersCount">0 users</span></button>
         </div>
 
@@ -1424,6 +1425,36 @@ html,body { background:#030303 !important;color:#ededed !important; }
           <button class="module-card owner-module" type="button" onclick="switchTab('tgaccounts')"><span class="module-icon-wrap"><i data-lucide="smartphone"></i></span><span class="module-title">Telegram Accounts</span><span class="module-caption">Owner-only account manager</span></button>
         </div>
       </section>
+    </div>
+
+    <!-- MINI APP TASK MANAGEMENT -->
+    <div id="tab-taskmanager" class="tab-content">
+      <div class="glass tg-manager-card" style="padding:16px;margin-bottom:14px;">
+        <div class="section-title"><i data-lucide="list-plus" class="icon"></i><span>Create Mini App Task</span></div>
+        <p class="tg-manager-help">Tasks created here appear in the Mini App task list. Submissions will use the same bot review and approval workflow.</p>
+        <label class="tg-field-label" for="miniTaskTitle">Task title</label>
+        <input id="miniTaskTitle" class="tg-manager-input" maxlength="120" placeholder="e.g. Follow our channel">
+        <label class="tg-field-label" for="miniTaskReward">Reward (₹)</label>
+        <input id="miniTaskReward" class="tg-manager-input" type="number" min="0.01" step="0.01" placeholder="10">
+        <label class="tg-field-label" for="miniTaskLink">Task link</label>
+        <input id="miniTaskLink" class="tg-manager-input" type="url" placeholder="https://t.me/...">
+        <label class="tg-field-label" for="miniTaskType">Submission type</label>
+        <select id="miniTaskType" class="tg-manager-input"><option value="photo">Screenshot</option><option value="refer">Referral link / ID</option></select>
+        <label class="tg-field-label" for="miniTaskDescription">Description (optional)</label>
+        <textarea id="miniTaskDescription" class="tg-manager-input" maxlength="1000" placeholder="Instructions for users"></textarea>
+        <button class="tg-primary-button" type="button" onclick="createMiniAppTask()"><i data-lucide="circle-plus"></i><span>Create task</span></button>
+        <div id="miniTaskStatus" class="tg-manager-status" role="status" aria-live="polite"></div>
+      </div>
+      <div class="glass tg-manager-card" style="padding:16px;">
+        <div class="section-title"><i data-lucide="layers-3" class="icon"></i><span>Current tasks</span></div>
+        <div id="miniTaskList" class="tg-account-list"><div class="tg-manager-help">Load tasks to see the current list.</div></div>
+      </div>
+      <div id="taskManagerLinkedAccounts" class="glass tg-manager-card" style="display:none;padding:16px;">
+        <div class="section-title"><i data-lucide="smartphone" class="icon"></i><span>Account Manager · Linked accounts</span></div>
+        <p class="tg-manager-help">Owner-only linked Telegram accounts. Manage phone logins and account visibility here.</p>
+        <div id="tgAccountsTaskList" class="tg-account-list"><div class="tg-manager-help">Loading linked accounts…</div></div>
+        <button class="tg-secondary-button" type="button" onclick="switchTab('tgaccounts')"><i data-lucide="settings-2"></i><span>Open Account Manager</span></button>
+      </div>
     </div>
 
     <!-- ═══════════════════════════════════════════════════════
@@ -2021,9 +2052,14 @@ function haptic(type = 'light') {
 
 async function apiCall(endpoint, options = {}) {
   try {
+    const initData = tg?.initData || '';
     const res = await fetch(endpoint, {
-      headers: { 'Content-Type': 'application/json' },
-      ...options
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(initData ? { 'X-Telegram-Init-Data': initData } : {}),
+        ...(options.headers || {})
+      }
     });
     return await res.json();
   } catch (e) {
@@ -2076,20 +2112,21 @@ async function loadTgAccountsState() {
     apiHashState.textContent = 'API credentials are not configured.';
   }
 
-  const list = document.getElementById('tgAccountsList');
-  if (!Array.isArray(data.accounts) || data.accounts.length === 0) {
-    list.innerHTML = '<div class="tg-manager-help">No linked Telegram accounts yet.</div>';
-  } else {
-    list.innerHTML = data.accounts.map(account => {
+  const accountMarkup = (!Array.isArray(data.accounts) || data.accounts.length === 0)
+    ? '<div class="tg-manager-help">No linked Telegram accounts yet.</div>'
+    : data.accounts.map(account => {
       const title = account.username ? '@' + account.username : (account.firstName || 'Telegram account');
       const id = /^[a-f0-9]{24}$/i.test(account._id || '') ? account._id : '';
       return `<div class="tg-account-row">
         <span class="tg-account-state ${account.active ? 'active' : ''}"><i data-lucide="${account.active ? 'radio' : 'circle'}"></i></span>
-        <span class="tg-account-copy"><strong>${escapeHtml(title)}</strong><small>${escapeHtml(account.phone || 'phone hidden')} · ${account.active ? 'Connected' : 'Saved'}</small></span>
-        ${id ? `<button class="tg-account-remove" type="button" aria-label="Remove ${escapeHtml(title)}" onclick="removeTgAccount('${id}')"><i data-lucide="trash-2"></i></button>` : ''}
+        <span class="tg-account-copy"><strong>${escapeHtml(title)}</strong><small>${escapeHtml(account.phone || 'phone hidden')} · ${account.hidden ? 'Hidden from display' : (account.active ? 'Connected' : 'Saved')}</small></span>
+        ${id ? `<button class="tg-account-remove" type="button" aria-label="${account.hidden ? 'Unhide' : 'Hide'} ${escapeHtml(title)}" title="${account.hidden ? 'Unhide from display' : 'Hide from display'}" onclick="toggleTgAccountVisibility('${id}', ${!account.hidden})"><i data-lucide="${account.hidden ? 'eye' : 'eye-off'}"></i></button><button class="tg-account-remove" type="button" aria-label="Remove ${escapeHtml(title)}" onclick="removeTgAccount('${id}')"><i data-lucide="trash-2"></i></button>` : ''}
       </div>`;
     }).join('');
-  }
+  ['tgAccountsList', 'tgAccountsTaskList'].forEach(id => {
+    const accountList = document.getElementById(id);
+    if (accountList) accountList.innerHTML = accountMarkup;
+  });
   applyTgLoginStatus(data.login || {});
   renderIcons();
   return data;
@@ -2223,6 +2260,14 @@ async function autoImportTgSessions() {
   } catch (e) { setTgManagerStatus(e.message, true); }
 }
 
+async function toggleTgAccountVisibility(id, hidden) {
+  try {
+    const data = await tgManagerApi(`/api/tg/accounts/${encodeURIComponent(id)}/visibility`, 'POST', { hidden: !!hidden });
+    setTgManagerStatus(data.hidden ? 'Account hidden from the displayed list.' : 'Account is visible in the displayed list.');
+    await loadTgAccountsState();
+  } catch (e) { setTgManagerStatus(e.message, true); }
+}
+
 async function removeTgAccount(id) {
   if (!/^[a-f0-9]{24}$/i.test(id) || !window.confirm('Disconnect and permanently remove this saved account?')) return;
   try {
@@ -2339,6 +2384,7 @@ function switchTab(tab) {
   if (tab === 'withdrawals') loadWithdrawals();
   else if (tab === 'addfunds') loadAddFunds();
   else if (tab === 'submissions') loadSubmissions();
+  else if (tab === 'taskmanager') loadMiniAppTasks();
   else if (tab === 'users') loadUsers();
   else if (tab === 'limits') loadLimits();
   else if (tab === 'gateways') loadGateways();
@@ -2378,11 +2424,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   isAdminUser = true;
   isOwner = data.isOwner || false;
+  const taskManagerLinkedAccounts = document.getElementById('taskManagerLinkedAccounts');
+  if (taskManagerLinkedAccounts) taskManagerLinkedAccounts.style.display = isOwner ? 'block' : 'none';
   document.getElementById('loadingContainer').style.display = 'none';
   document.querySelector('.owner-module-heading').style.display = isOwner ? 'flex' : 'none';
   document.querySelector('.owner-module-grid').style.display = isOwner ? 'grid' : 'none';
   const moduleCount = document.querySelector('.module-count');
-  if (moduleCount) moduleCount.textContent = isOwner ? '12 MODULES' : '10 MODULES';
+  if (moduleCount) moduleCount.textContent = isOwner ? '13 MODULES' : '11 MODULES';
   document.getElementById('adminContent').style.display = 'block';
 
   // Hide admins tab for non-owners
@@ -2678,6 +2726,52 @@ function rejectAf(id) {
 // ============================================================
 // 📸 SUBMISSIONS
 // ============================================================
+async function loadMiniAppTasks() {
+  const list = document.getElementById('miniTaskList');
+  if (!list) return;
+  list.innerHTML = '<div class="loading-container"><div class="loading-spinner"></div></div>';
+  try {
+    const response = await fetch('/miniapp/api/tasks', { cache: 'no-store' });
+    const data = await response.json();
+    const tasks = Array.isArray(data.tasks) ? data.tasks : [];
+    if (!data.success || !tasks.length) {
+      list.innerHTML = '<div class="tg-manager-help">No active tasks yet.</div>';
+      return;
+    }
+    list.innerHTML = tasks.map(task => `<div class="tg-account-row"><span class="tg-account-state active"><i data-lucide="${task.taskType === 'refer' ? 'link' : 'camera'}"></i></span><span class="tg-account-copy"><strong>${escapeHtml(task.title || 'Task')}</strong><small>${escapeHtml(task.taskId || '')} · ₹${Number(task.reward || 0).toFixed(2)} · ${(task.taskType === 'refer' ? 'Referral' : 'Screenshot')}</small></span></div>`).join('');
+    renderIcons();
+  } catch (e) {
+    list.innerHTML = '<div class="tg-manager-help">Could not load tasks. Please retry.</div>';
+  }
+}
+
+async function createMiniAppTask() {
+  const status = document.getElementById('miniTaskStatus');
+  const title = document.getElementById('miniTaskTitle').value.trim();
+  const reward = document.getElementById('miniTaskReward').value;
+  const link = document.getElementById('miniTaskLink').value.trim();
+  const taskType = document.getElementById('miniTaskType').value;
+  const description = document.getElementById('miniTaskDescription').value.trim();
+  if (!title || !reward || !link) {
+    status.textContent = 'Enter a title, reward, and task link first.';
+    status.classList.add('error');
+    return;
+  }
+  status.textContent = 'Creating task…';
+  status.classList.remove('error');
+  const result = await apiCall('/miniapp/api/admin/task/create', {
+    method: 'POST', body: JSON.stringify({ title, reward, link, taskType, description })
+  });
+  if (!result.success) {
+    status.textContent = result.error || 'Task could not be created.';
+    status.classList.add('error');
+    return;
+  }
+  status.textContent = `Task ${result.task?.taskId || ''} created successfully.`;
+  ['miniTaskTitle', 'miniTaskReward', 'miniTaskLink', 'miniTaskDescription'].forEach(id => { document.getElementById(id).value = ''; });
+  await loadMiniAppTasks();
+}
+
 async function loadSubmissions() {
   const listEl = document.getElementById('submissionList');
   listEl.innerHTML = '<div class="loading-container"><div class="loading-spinner"></div></div>';
