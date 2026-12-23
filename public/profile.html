@@ -976,6 +976,26 @@ body .app.profile-page .payment-card .menu-btn .menu-text { text-align:center;co
   .payment-item-value > span { font-size:10px; }
   .profile-role #profileUsername > span { max-width:120px; }
 }
+
+/* ATM-style 3D profile card, matching the swipable home card. */
+.profile-atm-scene { position:relative;width:100%;height:254px;margin:0 0 20px;perspective:1200px;touch-action:pan-y;user-select:none;-webkit-tap-highlight-color:transparent; }
+.profile-atm-inner { position:relative;width:100%;height:100%;transform-style:preserve-3d;transition:transform .7s cubic-bezier(.25,.8,.25,1); }
+.profile-atm-inner.is-flipped { transform:rotateY(180deg); }
+.profile-atm-face { position:absolute !important;inset:0;width:100%;height:100%;min-height:0 !important;margin:0 !important;backface-visibility:hidden;-webkit-backface-visibility:hidden;animation:none !important; }
+.profile-atm-front { display:flex;flex-direction:column; }
+.profile-atm-back { transform:rotateY(180deg);display:flex;flex-direction:column;padding:0 !important;text-align:left !important; }
+.profile-atm-magnetic-stripe { position:relative;z-index:1;width:100%;height:40px;flex:0 0 40px;margin-top:22px;background:#080808;box-shadow:inset 0 1px rgba(255,255,255,.06),0 1px 0 rgba(255,255,255,.04); }
+.profile-atm-back-body { position:relative;z-index:1;display:flex;flex:1;flex-direction:column;justify-content:space-between;gap:10px;padding:14px 18px 16px; }
+.profile-atm-back-body > div:not(.profile-atm-balance):not(.profile-atm-back-footer) { display:grid;gap:3px; }
+.profile-atm-back-label { color:#929292;font-size:8px;font-weight:800;letter-spacing:1.35px; }
+.profile-atm-back-body strong { overflow:hidden;color:#f5f5f5;font-size:15px;text-overflow:ellipsis;white-space:nowrap; }
+.profile-atm-back-body code { color:#f2f2f2;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;font-weight:700;letter-spacing:1px; }
+.profile-atm-balance { display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px;border:1px solid rgba(255,255,255,.12);border-radius:11px;background:rgba(255,255,255,.045); }
+.profile-atm-balance span { color:#999;font-size:8px;font-weight:800;letter-spacing:.8px; }
+.profile-atm-balance b { color:#fff;font-size:16px; }
+.profile-atm-back-footer { display:flex;align-items:center;gap:6px;color:#929292;font-size:7px;font-weight:800;letter-spacing:.8px; }
+.profile-atm-back-footer svg { width:12px;height:12px;stroke:#bbb !important; }
+@media (max-width:360px) { .profile-atm-scene { height:250px; } .profile-atm-back-body { padding-right:14px;padding-left:14px; } }
 </style>
 </head>
 <body>
@@ -1002,32 +1022,51 @@ body .app.profile-page .payment-card .menu-btn .menu-text { text-align:center;co
       <p class="page-sub">Your account details</p>
     </div>
 
-    <!-- PREMIUM MEMBER CARD -->
-    <section class="profile-card glass premium-profile-card">
-      <div class="profile-card-topline">
-        <div class="profile-card-brand"><span class="profile-card-mark"><i data-lucide="layers-3"></i></span><span><b>TASK EARN</b><small>MEMBER CARD</small></span></div>
-        <span class="profile-live-badge"><i data-lucide="shield-check"></i><span id="profileStateBadge">ACTIVE</span></span>
+    <!-- DYNAMIC, FLIPPABLE MEMBER CARD — PIN is intentionally not exposed in the Mini App. -->
+    <section class="profile-atm-scene" id="profileCardSwipeArea" aria-label="Member card. Swipe horizontally to view account details; vertical scrolling remains enabled." tabindex="0">
+      <div class="profile-atm-inner" id="profileCardInner">
+        <article class="profile-card glass premium-profile-card profile-atm-face profile-atm-front" aria-hidden="false">
+          <div class="profile-card-topline">
+            <div class="profile-card-brand"><span class="profile-card-mark"><i data-lucide="layers-3"></i></span><span><b>TASK EARN</b><small>SWIPE TO VIEW DETAILS</small></span></div>
+            <span class="profile-live-badge"><i data-lucide="shield-check"></i><span id="profileStateBadge">ACTIVE</span></span>
+          </div>
+          <div class="profile-identity-row">
+            <div class="profile-avatar" id="profileAvatar" onclick="enlargePhoto()" aria-label="View profile photo">
+              <i data-lucide="user-round" id="profileAvatarFallback"></i>
+              <img id="profileAvatarImg" src="" alt="" style="display:none;" onerror="handlePhotoError()">
+              <span class="profile-avatar-online" aria-hidden="true"></span>
+            </div>
+            <div class="profile-identity-copy">
+              <div class="profile-card-kicker">CARDHOLDER</div>
+              <div class="profile-name" id="profileName">Loading...</div>
+              <div class="profile-role"><i data-lucide="at-sign"></i><span id="profileUsername" onclick="copyUsername()"><span>@-</span><i data-lucide="copy"></i></span></div>
+            </div>
+          </div>
+          <div class="profile-card-number-block">
+            <span class="profile-number-label">MEMBER NUMBER</span>
+            <div class="profile-number-row">
+              <div class="profile-id" id="profileId" onclick="copyUserId()"><i data-lucide="hash"></i><span>-</span></div>
+              <button class="profile-copy-button" type="button" onclick="copyUserId()" aria-label="Copy member number"><i data-lucide="copy"></i></button>
+            </div>
+          </div>
+          <div class="profile-card-footer"><span class="profile-card-contactless"><i data-lucide="wifi"></i><i data-lucide="wifi"></i></span><span><i data-lucide="lock-keyhole"></i> Secure member account</span><span class="profile-card-sig">TE</span></div>
+        </article>
+        <article class="profile-card glass premium-profile-card profile-atm-face profile-atm-back" aria-hidden="true">
+          <div class="profile-atm-magnetic-stripe" aria-hidden="true"></div>
+          <div class="profile-atm-back-body">
+            <div>
+              <span class="profile-atm-back-label">ACCOUNT HOLDER</span>
+              <strong id="profileBackName">Loading...</strong>
+            </div>
+            <div>
+              <span class="profile-atm-back-label">TELEGRAM USER ID</span>
+              <code id="profileBackId">-</code>
+            </div>
+            <div class="profile-atm-balance"><span>AVAILABLE BALANCE</span><b id="profileBackBalance">₹0.00</b></div>
+            <div class="profile-atm-back-footer"><i data-lucide="lock-keyhole"></i><span>YOUR ACCOUNT DETAILS ARE SECURE</span></div>
+          </div>
+        </article>
       </div>
-      <div class="profile-identity-row">
-        <div class="profile-avatar" id="profileAvatar" onclick="enlargePhoto()" aria-label="View profile photo">
-          <i data-lucide="user-round" id="profileAvatarFallback"></i>
-          <img id="profileAvatarImg" src="" alt="" style="display:none;" onerror="handlePhotoError()">
-          <span class="profile-avatar-online" aria-hidden="true"></span>
-        </div>
-        <div class="profile-identity-copy">
-          <div class="profile-card-kicker">CARDHOLDER</div>
-          <div class="profile-name" id="profileName">Loading...</div>
-          <div class="profile-role"><i data-lucide="at-sign"></i><span id="profileUsername" onclick="copyUsername()"><span>@-</span><i data-lucide="copy"></i></span></div>
-        </div>
-      </div>
-      <div class="profile-card-number-block">
-        <span class="profile-number-label">MEMBER NUMBER</span>
-        <div class="profile-number-row">
-          <div class="profile-id" id="profileId" onclick="copyUserId()"><i data-lucide="hash"></i><span>-</span></div>
-          <button class="profile-copy-button" type="button" onclick="copyUserId()" aria-label="Copy member number"><i data-lucide="copy"></i></button>
-        </div>
-      </div>
-      <div class="profile-card-footer"><span class="profile-card-contactless"><i data-lucide="wifi"></i><i data-lucide="wifi"></i></span><span><i data-lucide="lock-keyhole"></i> Secure member account</span><span class="profile-card-sig">TE</span></div>
     </section>
 
     <!-- ACCOUNT OVERVIEW -->
@@ -1428,6 +1467,47 @@ async function apiCall(endpoint, options = {}) {
   }
 }
 
+function flipProfileCard() {
+  const inner = document.getElementById('profileCardInner');
+  if (!inner) return;
+  const flipped = inner.classList.toggle('is-flipped');
+  inner.querySelector('.profile-atm-front')?.setAttribute('aria-hidden', String(flipped));
+  inner.querySelector('.profile-atm-back')?.setAttribute('aria-hidden', String(!flipped));
+  haptic('light');
+}
+
+function attachProfileCardSwipe() {
+  const area = document.getElementById('profileCardSwipeArea');
+  if (!area || area.dataset.swipeReady) return;
+  area.dataset.swipeReady = 'true';
+  let startX = 0;
+  let startY = 0;
+  let started = false;
+  area.addEventListener('pointerdown', event => {
+    if (event.target.closest('button, a, input')) { started = false; return; }
+    startX = event.clientX;
+    startY = event.clientY;
+    started = true;
+  }, { passive: true });
+  area.addEventListener('pointerup', event => {
+    if (!started) return;
+    started = false;
+    const dx = event.clientX - startX;
+    const dy = event.clientY - startY;
+    if (Math.abs(dx) < 42 || Math.abs(dx) < Math.abs(dy) * 1.35) return;
+    const inner = document.getElementById('profileCardInner');
+    const flipped = inner.classList.contains('is-flipped');
+    if ((dx < 0 && !flipped) || (dx > 0 && flipped)) flipProfileCard();
+  }, { passive: true });
+  area.addEventListener('pointercancel', () => { started = false; }, { passive: true });
+  area.addEventListener('keydown', event => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const flipped = document.getElementById('profileCardInner').classList.contains('is-flipped');
+    if ((event.key === 'ArrowLeft' && !flipped) || (event.key === 'ArrowRight' && flipped)) flipProfileCard();
+  });
+}
+
 // ============================================================
 // 🎨 LOAD CONFIG
 // ============================================================
@@ -1455,8 +1535,11 @@ async function loadUser() {
 
   currentUser = data.user;
 
-  // Profile
-  document.getElementById('profileName').textContent = data.user.firstName || 'User';
+  // Profile card uses the authenticated user's actual data, never sample/demo identities.
+  const cardHolderName = [data.user.firstName, data.user.lastName].filter(Boolean).join(' ').trim() || 'User';
+  document.getElementById('profileName').textContent = cardHolderName;
+  document.getElementById('profileBackName').textContent = cardHolderName;
+  document.getElementById('profileBackId').textContent = String(data.user.userId || userId);
 
   const idSpan = document.getElementById('profileId').querySelector('span');
   if (idSpan) idSpan.textContent = String(data.user.userId || userId);
@@ -1465,7 +1548,10 @@ async function loadUser() {
   if (unSpan) unSpan.textContent = data.user.username ? '@' + data.user.username : '@- (Not set)';
 
   // Stats
-  document.getElementById('pBalance').textContent = '₹' + (data.user.balance || 0).toFixed(2);
+  const liveBalance = Number(data.user.balance) || 0;
+  const formattedBalance = '₹' + liveBalance.toFixed(2);
+  document.getElementById('pBalance').textContent = formattedBalance;
+  document.getElementById('profileBackBalance').textContent = formattedBalance;
   document.getElementById('pWithdrawn').textContent = '₹' + (data.user.withdrawnTotal || 0).toFixed(2);
   document.getElementById('pTasks').textContent = data.user.totalTasks !== undefined ? data.user.totalTasks : 'N/A';
   document.getElementById('pReferrals').textContent = data.user.totalReferrals !== undefined ? data.user.totalReferrals : 'N/A';
@@ -1899,6 +1985,7 @@ function openAdminPanel() {
 document.addEventListener('DOMContentLoaded', async () => {
   forceScrollEnable();
   renderIcons();
+  attachProfileCardSwipe();
 
   if (!userId) {
     document.body.innerHTML = `
