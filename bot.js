@@ -4654,11 +4654,12 @@ function formatRemainingTime(ms) {
 
 function getWalletKeyboard(inlineStyles, depositEnabled) {
   inlineStyles = inlineStyles || {};
-  var rows = [];
+  var rows = [
+    [{ text: "📊 " + toSmallCaps("Balance Statement"), callback_data: "wallet_statement", style: inlineStyles.balance_statement || "primary" }],
+    [{ text: "💰 " + toSmallCaps("Live Fund"), callback_data: "live_fund", style: inlineStyles.live_fund || "primary" }],
+    [{ text: "🔄 " + toSmallCaps("Refresh"), callback_data: "wallet_refresh", style: "primary" }]
+  ];
   if (depositEnabled) rows.push([{ text: "💰 " + toSmallCaps("Deposit"), callback_data: "user_deposit", style: inlineStyles.deposit || "primary" }]);
-  rows.push([{ text: "📊 " + toSmallCaps("Balance Statement"), callback_data: "wallet_statement", style: inlineStyles.balance_statement || "primary" }]);
-  rows.push([{ text: "🔄 " + toSmallCaps("Refresh"), callback_data: "wallet_refresh", style: "primary" }]);
-  rows.push([{ text: "💰 " + toSmallCaps("Live Fund"), callback_data: "live_fund", style: inlineStyles.live_fund || "primary" }]);
   return { inline_keyboard: rows };
 }
 
