@@ -424,6 +424,9 @@ const userSchema = new mongoose.Schema({
   lastName: { type: String, default: "" },
   username: { type: String, default: "" },
   balance: { type: Number, default: 0 },
+  xp: { type: Number, default: 0 },
+  lastDailyBonusAt: { type: Date, default: null },
+  lastBonusStyle: { type: String, default: "" },
   walletId: { type: String, default: "" },
   walletAccount: { type: String, default: "Not Set" },
   upiId: { type: String, default: "Not Set" },
@@ -4537,6 +4540,103 @@ bot.callbackQuery("check_join", async (ctx) => {
 
 global.lastBalance = global.lastBalance || {};
 
+const BONUS_STYLES = {
+  dice: { key: "dice", emoji: "🎲", label: "Dice", amount: 6 },
+  dart: { key: "dart", emoji: "🎯", label: "Dart", amount: 6 },
+  basketball: { key: "basketball", emoji: "🏀", label: "Basketball", amount: 6 },
+  football: { key: "football", emoji: "⚽", label: "Football", amount: 6 },
+  bowling: { key: "bowling", emoji: "🎳", label: "Bowling", amount: 6 }
+};
+
+function formatWalletStatement(user) {
+  var walletId = user && (user.walletId || user.userId) || "000000000";
+  var balance = Number(user && user.balance) || 0;
+  var xp = Number(user && user.xp) || 0;
+  return [
+    "━━━━━ 💳 Wallet Statement ━━━━━",
+    "",
+    "🔵 ᴡᴀʟʟᴇᴛ ɪᴅ ➝ " + escapeHtml(walletId),
+    "🧾 ʙᴀʟᴀɴᴄᴇ ➝ " + formatBalance(balance),
+    "⚡ ʟᴇᴠᴇʟ ➝ " + xp.toFixed(1) + " XP",
+    "",
+    "❝ ʙᴜɪʟᴛ ᴡɪᴛʜ ꜱᴇᴄᴜʀɪᴛʏ ʏᴏᴜ ᴄᴀɴ ᴛʀᴜꜱᴛ.",
+    "ꜱᴜᴘᴘᴏʀᴛ ᴛʜᴀᴛ ʀᴇꜱᴘᴏɴᴅꜱ ᴘʀᴏᴍᴘᴛʟʏ ❞"
+  ].join("\n");
+}
+
+function formatRemainingTime(ms) {
+  var totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  var hours = Math.floor(totalSeconds / 3600);
+  var minutes = Math.floor((totalSeconds % 3600) / 60);
+  var seconds = totalSeconds % 60;
+  return hours + " Hours " + minutes + " Minutes " + seconds + " Seconds";
+}
+
+function getWalletKeyboard(inlineStyles, depositEnabled) {
+  inlineStyles = inlineStyles || {};
+  var rows = [];
+  if (depositEnabled) rows.push([{ text: "💰 " + toSmallCaps("Deposit"), callback_data: "user_deposit", style: inlineStyles.deposit || "primary" }]);
+  rows.push([
+    { text: "📊 " + toSmallCaps("Balance Statement"), callback_data: "wallet_statement", style: inlineStyles.balance_statement || "primary" },
+    { text: "💸 " + toSmallCaps("Withdraw"), callback_data: "wallet_withdraw", style: "primary" }
+  ]);
+  rows.push([
+    { text: "🎁 " + toSmallCaps("Daily Bonus"), callback_data: "bonus_style_menu", style: "success" },
+    { text: "🔄 " + toSmallCaps("Refresh"), callback_data: "wallet_refresh", style: "primary" }
+  ]);
+  rows.push([{ text: "💰 " + toSmallCaps("Live Fund"), callback_data: "live_fund", style: inlineStyles.live_fund || "primary" }]);
+  return { inline_keyboard: rows };
+}
+
+function getBonusStyleKeyboard() {
+  return { inline_keyboard: Object.keys(BONUS_STYLES).map(function(key) {
+    var style = BONUS_STYLES[key];
+    return [{ text: style.emoji + " " + style.label, callback_data: "bonus_style_" + key }];
+  }) };
+}
+
+async function sendBonusStyleMenu(ctx) {
+  var userId = ctx.from && ctx.from.id;
+  if (!userId) return;
+  var user = await User.findOne({ userId: userId }).lean();
+  if (!user) return ctx.reply("യൂസർ പ്രൊഫൈൽ കണ്ടെത്തിയില്ല. ദയവായി /start നൽകുക.");
+  var cooldownMs = 24 * 60 * 60 * 1000;
+  var lastClaim = user.lastDailyBonusAt ? new Date(user.lastDailyBonusAt).getTime() : 0;
+  if (lastClaim && Date.now() - lastClaim < cooldownMs) {
+    return ctx.reply("🤕 Already Claimed Bonus Amount.\n\n🎁 Wait " + formatRemainingTime(cooldownMs - (Date.now() - lastClaim)) + " !!");
+  }
+  return ctx.reply("🎁 Choose Your Bonus Style:", { reply_markup: getBonusStyleKeyboard() });
+}
+
+async function claimBonusWithStyle(ctx, styleKey) {
+  var style = BONUS_STYLES[styleKey];
+  var userId = ctx.from && ctx.from.id;
+  if (!style || !userId) return;
+  var now = new Date();
+  var cutoff = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+  var updated = await User.findOneAndUpdate({
+    userId: userId,
+    $or: [
+      { lastDailyBonusAt: { $exists: false } },
+      { lastDailyBonusAt: null },
+      { lastDailyBonusAt: { $lte: cutoff } }
+    ]
+  }, {
+    $inc: { balance: style.amount, xp: style.amount },
+    $set: { lastDailyBonusAt: now, lastBonusStyle: style.key }
+  }, { new: true }).lean();
+  if (!updated) {
+    var current = await User.findOne({ userId: userId }).lean();
+    if (!current) return ctx.reply("യൂസർ പ്രൊഫൈൽ കണ്ടെത്തിയില്ല. ദയവായി /start നൽകുക.");
+    var lastClaim = current.lastDailyBonusAt ? new Date(current.lastDailyBonusAt).getTime() : 0;
+    var remaining = lastClaim ? Math.max(0, 24 * 60 * 60 * 1000 - (Date.now() - lastClaim)) : 0;
+    return ctx.reply("🤕 Already Claimed Bonus Amount.\n\n🎁 Wait " + formatRemainingTime(remaining) + " !!");
+  }
+  try { await ctx.replyWithDice(style.emoji); } catch (_) { }
+  await logBalanceHistory(userId, "Daily Bonus (" + style.emoji + " " + style.label + ")", style.amount);
+  return ctx.reply("🎁 Bonus " + style.amount + " Rs. Claimed Successfully !!\n⚡ XP: " + Number(updated.xp || 0).toFixed(1));
+}
+
 async function sendBalancePage(ctx, edit, animate) {
   if (edit === undefined) edit = false;
   if (animate === undefined) animate = true;
@@ -4549,21 +4649,14 @@ async function sendBalancePage(ctx, edit, animate) {
     welcomeText = String(welcomeText || DEFAULT_BALANCE_TEXT.welcome);
     footerText = String(footerText || DEFAULT_BALANCE_TEXT.footer);
     var startBalance = 0;
-    var isRefresh = animate && ctx.callbackQuery && ctx.callbackQuery.data === "refresh_balance_only";
+    var isRefresh = animate && ctx.callbackQuery && /^(?:refresh_balance_only|wallet_refresh)$/.test(ctx.callbackQuery.data);
     if (isRefresh && global.lastBalance[userId] !== undefined) startBalance = global.lastBalance[userId];
     global.lastBalance[userId] = newBalance;
     var balanceDisplay = formatBalance(newBalance);
     var msg = welcomeText + "\n\n🔵 " + toSmallCaps("Wallet ID") + " ➝ <code>" + userId + "</code>\n🧾 " + toSmallCaps("Balance") + " ➝ <code>" + balanceDisplay + "</code>\n\n<blockquote>" + footerText + "</blockquote>";
     var inlineStyles = await getConfig("inline_button_styles", {});
     var depositEnabled = await getConfig("deposit_enabled", false);
-    var buttons = [];
-    if (depositEnabled) buttons.push([{ text: "💰 " + toSmallCaps("Deposit"), callback_data: "user_deposit", style: inlineStyles["deposit"] || "primary" }]);
-    buttons.push([
-      { text: "📊 " + toSmallCaps("Balance Statement"), callback_data: "balance_statement", style: inlineStyles["balance_statement"] || "primary" },
-      { text: "💰 " + toSmallCaps("Live Fund"), callback_data: "live_fund", style: inlineStyles["live_fund"] || "primary" }
-    ]);
-    buttons.push([{ text: "🔄 " + toSmallCaps("Refresh"), callback_data: "refresh_balance_only", style: inlineStyles["refresh_balance_only"] || "primary" }]);
-    var kb = { inline_keyboard: buttons };
+    var kb = getWalletKeyboard(inlineStyles, depositEnabled);
     var shouldAnimate = animate && newBalance > 0 && startBalance !== newBalance;
     if (shouldAnimate) {
       var messageId = null;
@@ -4689,7 +4782,7 @@ async function buildWithdrawMenu() {
   return buttons;
 }
 
-bot.callbackQuery("refresh_balance_only", async (ctx) => {
+bot.callbackQuery(/^(?:refresh_balance_only|wallet_refresh)$/, async (ctx) => {
   try {
     await ctx.answerCallbackQuery({ text: "Refreshed!" }).catch(() => { });
     await sendBalancePage(ctx, true, true);
@@ -4706,25 +4799,52 @@ bot.callbackQuery("back_to_balance", async (ctx) => {
   } catch (e) { }
 });
 
-bot.callbackQuery("balance_statement", async (ctx) => {
+bot.callbackQuery(/^(?:balance_statement|wallet_statement)$/, async (ctx) => {
   var userId = ctx.from.id;
   await ctx.answerCallbackQuery().catch(() => { });
   var history = await BalanceHistory.find({ userId }).sort({ createdAt: -1 }).limit(30).lean();
   var user = await getUser(userId);
-  var bodyText = toSmallCaps("Wallet ID") + ": " + userId + "\n" + toSmallCaps("Balance") + ": " + formatBalance(user.balance) + "\n\n";
+  var bodyText = formatWalletStatement(user) + "\n\n";
   if (history.length === 0) bodyText += "📭 No transactions.";
   else {
     var totalIn = 0, totalOut = 0;
     history.forEach(function(h) {
       var icon = h.amount >= 0 ? "🟢" : "🔴";
       var sign = h.amount >= 0 ? "+" : "";
-      bodyText += icon + " " + h.action + "\n   " + sign + RUPEE + h.amount.toFixed(2) + " • " + formatDateTime(h.createdAt) + "\n\n";
+      bodyText += icon + " " + escapeHtml(h.action) + "\n   " + sign + RUPEE + Number(h.amount || 0).toFixed(2) + " • " + formatDateTime(h.createdAt) + "\n\n";
       if (h.amount >= 0) totalIn += h.amount; else totalOut += Math.abs(h.amount);
     });
     bodyText += "━━━━━━━━━━━━━━━━━━━━\n🟢 Earned: " + RUPEE + totalIn.toFixed(2) + "\n🔴 Spent: " + RUPEE + totalOut.toFixed(2);
   }
   var kb = new InlineKeyboard().row({ text: "Refresh", callback_data: "balance_statement", style: "primary" }).row({ text: "Back", callback_data: "back_to_balance", style: "primary" });
   await ctx.editMessageText("<b>" + toSmallCaps("Balance Statement") + "</b>\n\n<blockquote>" + bodyText + "</blockquote>", { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
+});
+
+bot.callbackQuery("wallet_withdraw", async (ctx) => {
+  await ctx.answerCallbackQuery().catch(() => { });
+  var withdrawEnabled = await getConfig("withdraw_enabled", true);
+  if (!withdrawEnabled && !(await isAdmin(ctx.from.id))) {
+    return ctx.editMessageText("⚠️ Withdrawals are currently disabled.", { reply_markup: { inline_keyboard: [[{ text: "Back to Wallet", callback_data: "back_to_balance", style: "primary" }]] } }).catch(() => { });
+  }
+  var buttons = await buildWithdrawMenu();
+  if (!buttons.length) {
+    buttons.push([{ text: "Back to Wallet", callback_data: "back_to_balance", style: "primary" }]);
+    return ctx.editMessageText("<b>Withdraw</b>\n\nNo withdrawal methods are available right now.", { parse_mode: "HTML", reply_markup: { inline_keyboard: buttons } }).catch(() => { });
+  }
+  buttons.push([{ text: "Back to Wallet", callback_data: "back_to_balance", style: "primary" }]);
+  return ctx.editMessageText("<b>Choose a withdrawal method</b>", { parse_mode: "HTML", reply_markup: { inline_keyboard: buttons } }).catch(() => { });
+});
+
+bot.callbackQuery("bonus_style_menu", async (ctx) => {
+  await ctx.answerCallbackQuery().catch(() => { });
+  await sendBonusStyleMenu(ctx);
+});
+
+Object.keys(BONUS_STYLES).forEach(function(styleKey) {
+  bot.callbackQuery("bonus_style_" + styleKey, async (ctx) => {
+    await ctx.answerCallbackQuery().catch(() => { });
+    await claimBonusWithStyle(ctx, styleKey);
+  });
 });
 
 bot.callbackQuery("noop", async (ctx) => {
@@ -5393,6 +5513,11 @@ async function submitTaskReferValue(ctx, taskId, referValue) {
     return ctx.reply("❌ We could not record your task submission. Please try again.").catch(() => { });
   }
 }
+
+// Daily Bonus shortcut text handlers must run before the general text router.
+bot.hears(["Daily Bonus", "🎁 Daily Bonus", "ഡെയിലി ബോണസ്"], async (ctx) => {
+  await sendBonusStyleMenu(ctx);
+});
 
 bot.on("message:text", async (ctx, next) => {
   try {
