@@ -455,7 +455,7 @@ const userSchema = new mongoose.Schema({
   balance: { type: Number, default: 0 },
   xp: { type: Number, default: 0 },
   lastDailyBonusAt: { type: Date, default: null },
-  // Separate successful payout timestamp so claims from the older XP-only flow don't lock users out.
+  // Tracks successful claims in the current bonus flow; older claims without this marker don't lock users out.
   lastDailyBonusPaidAt: { type: Date, default: null },
   lastBonusStyle: { type: String, default: "" },
   walletId: { type: String, default: "" },
@@ -4671,8 +4671,8 @@ function getBonusStyleKeyboard() {
 
 function getGiftBonusKeyboard() {
   return { inline_keyboard: [
-    [{ text: "🎟️ Gift Code", callback_data: "gift_redeem_start", style: "primary" }],
-    [{ text: "🎁 Daily Bonus", callback_data: "gift_bonus_daily", style: "success" }]
+    [{ text: "🎁 Daily Bonus", callback_data: "gift_bonus_daily", style: "success" }],
+    [{ text: "🎟️ Gift Code", callback_data: "gift_redeem_start", style: "primary" }]
   ] };
 }
 
@@ -4681,7 +4681,7 @@ async function sendGiftBonusMenu(ctx, isEdit) {
   if (!userId) return;
   var user = await User.findOne({ userId: userId }).lean();
   if (!user) return ctx.reply("യൂസർ പ്രൊഫൈൽ കണ്ടെത്തിയില്ല. ദയവായി /start നൽകുക.");
-  var text = "🎁 <b>Gift Code</b>\n\nChoose one option:";
+  var text = "Choose an option below:";
   if (isEdit && ctx.callbackQuery) return ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: getGiftBonusKeyboard() }).catch(() => { });
   return ctx.reply(text, { parse_mode: "HTML", reply_markup: getGiftBonusKeyboard() });
 }
@@ -4698,7 +4698,7 @@ async function sendBonusStyleMenu(ctx, isEdit) {
     if (isEdit && ctx.callbackQuery) return ctx.editMessageText(waitText, { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "gift_bonus_menu", style: "primary" }]] } }).catch(() => { });
     return ctx.reply(waitText, { reply_markup: { inline_keyboard: [[{ text: "Back to Gift Code", callback_data: "gift_bonus_menu", style: "primary" }]] } });
   }
-  var menuText = "🎁 <b>Choose Your Bonus Style</b>\n\nTelegram will roll the selected style. The value shown on the dice is added to both your cash balance and XP.";
+  var menuText = "🎁 <b>Choose Your Bonus Style</b>\n\nTelegram will roll the selected style. The value shown is added to your XP only; your cash balance will not change.";
   if (isEdit && ctx.callbackQuery) return ctx.editMessageText(menuText, { parse_mode: "HTML", reply_markup: getBonusStyleKeyboard() }).catch(() => { });
   return ctx.reply(menuText, { parse_mode: "HTML", reply_markup: getBonusStyleKeyboard() });
 }
@@ -4714,7 +4714,7 @@ async function claimBonusWithStyle(ctx, styleKey) {
   var existing = await User.findOne({ userId: userId }).lean();
   if (!existing) return ctx.reply("യൂസർ പ്രൊഫൈൽ കണ്ടെത്തിയില്ല. ദയവായി /start നൽകുക.");
 
-  // Only successful balance payouts start the cooldown; legacy XP-only claims did not pay cash.
+  // Only successful bonus claims start the cooldown; legacy claims before this marker won't lock users out.
   var lastClaim = existing.lastDailyBonusPaidAt ? new Date(existing.lastDailyBonusPaidAt) : null;
   if (lastClaim && Number.isFinite(lastClaim.getTime()) && now.getTime() - lastClaim.getTime() < cooldownMs) {
     var remainingMs = cooldownMs - (now.getTime() - lastClaim.getTime());
@@ -4744,7 +4744,7 @@ async function claimBonusWithStyle(ctx, styleKey) {
         { lastDailyBonusPaidAt: { $lte: cutoff } }
       ]
     }, {
-      $inc: { balance: amount, xp: amount },
+      $inc: { xp: amount },
       $set: { lastDailyBonusAt: now, lastDailyBonusPaidAt: now, lastBonusStyle: style.key }
     }, { new: true }).lean();
   } catch (error) {
@@ -4759,12 +4759,7 @@ async function claimBonusWithStyle(ctx, styleKey) {
     return ctx.reply("🤕 Already Claimed Bonus Amount.\n\n🎁 Wait " + formatRemainingTime(remaining) + " !!");
   }
 
-  await logBalanceHistory(userId, "Daily Bonus (" + style.emoji + " " + style.label + ")", amount);
-  return ctx.reply(
-    "🎁 Bonus " + amount + " Rs. Claimed Successfully !!\n\n🎲 Rolled: " + amount +
-    "\n💰 Balance: " + formatBalance(updated.balance) +
-    "\n⚡ Level XP: " + Number(updated.xp || 0).toFixed(1)
-  );
+  return ctx.reply("🎁 Bonus " + amount + " XP Claimed Successfully!");
 }
 
 async function sendBalancePage(ctx, edit, animate) {
