@@ -912,6 +912,57 @@ html,body { background:#030303 !important;color:#eee !important; }
 .notification-item.dismissing { opacity:0;transform:translateX(45px); }
 @media(max-width:360px) { .app { padding:14px 12px 135px; } .member-card-face { padding:13px; } .member-card,.member-card-inner,.member-card-face { min-height:278px; } }
 
+/* ATM 2.0 — refreshed wallet-card faces with a real metallic-chip motif and emerald/gold glow. */
+.member-card { position:relative;height:294px;min-height:0;margin:0 0 16px;perspective:1400px;touch-action:pan-y; }
+.member-card-inner { width:100%;height:100%;min-height:0;transform-style:preserve-3d;transition:transform .78s cubic-bezier(.2,.78,.2,1); }
+.member-card-face { position:absolute;inset:0;width:100%;height:100%;min-height:0;padding:18px;border:1px solid rgba(231,197,117,.42);border-radius:24px;background:radial-gradient(ellipse at 88% 6%,rgba(22,197,147,.22),transparent 40%),radial-gradient(ellipse at 0 100%,rgba(205,163,75,.16),transparent 46%),linear-gradient(145deg,#151914 0%,#090b09 50%,#030504 100%);box-shadow:inset 0 1px rgba(255,255,255,.16),0 20px 44px rgba(0,0,0,.62),0 0 27px rgba(187,151,69,.08); }
+.member-card-face::after { background:linear-gradient(120deg,transparent 17%,rgba(255,255,255,.065) 43%,transparent 58%);opacity:.8; }
+.member-card-front { display:flex;flex-direction:column; }
+.member-card-back { display:flex;flex-direction:column;padding:18px 18px 15px;transform:rotateY(180deg);background:radial-gradient(ellipse at 95% 90%,rgba(19,178,131,.16),transparent 42%),linear-gradient(145deg,#151914,#080a08 68%,#040504); }
+.member-card-topline { z-index:2; }
+.member-card-brand { gap:10px; }
+.member-card-chip { position:relative;width:42px;height:32px;flex:0 0 42px;overflow:hidden;border:1px solid rgba(255,239,190,.92);border-radius:8px;background:linear-gradient(135deg,#fff1b6 0%,#e2c16f 28%,#a47b32 68%,#f4dc98 100%);box-shadow:0 0 16px rgba(239,199,101,.28),inset 0 1px rgba(255,255,255,.85); }
+.member-card-chip::before { content:"";position:absolute;inset:4px 8px;border:1px solid rgba(74,51,12,.76);border-radius:4px;background:linear-gradient(90deg,transparent 47%,rgba(74,51,12,.68) 48%,rgba(74,51,12,.68) 51%,transparent 52%),linear-gradient(0deg,transparent 46%,rgba(74,51,12,.68) 47%,rgba(74,51,12,.68) 51%,transparent 52%); }
+.member-card-chip::after { content:"";position:absolute;top:4px;bottom:4px;left:50%;width:1px;background:rgba(74,51,12,.48); }
+.member-card-brand b { color:#fff;font-size:10px;letter-spacing:1.4px;text-shadow:0 0 12px rgba(239,204,126,.25); }
+.member-card-brand small { color:#cfbd8f;font-size:7px;letter-spacing:1.3px; }
+.member-card-tools { gap:7px; }
+.refresh-icon-btn,.member-card-flip { width:34px;height:34px;border-color:rgba(238,207,130,.24);border-radius:11px;background:rgba(255,255,255,.055);box-shadow:inset 0 1px rgba(255,255,255,.08); }
+.refresh-icon-btn .icon,.member-card-flip svg { width:15px;height:15px;stroke:#e8d398; }
+.member-card-flip:active { transform:scale(.92) rotateY(25deg); }
+.member-identity-row { margin:16px 0 13px; }
+.member-identity-row .avatar { position:relative;width:52px;height:52px;flex:0 0 52px;border:1.5px solid #dfc274;border-radius:16px;background:radial-gradient(circle at 30% 25%,#3e4b38,#10130f 72%);box-shadow:0 0 0 4px rgba(220,185,100,.07),0 0 22px rgba(34,210,157,.13);overflow:hidden; }
+.member-identity-row .avatar img { position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit; }
+.member-identity-row .avatar .icon { stroke:#f0db9c; }
+.member-identity-copy .username { color:#fff;font-size:15px;text-shadow:0 0 14px rgba(255,255,255,.12); }
+.member-identity-copy .userid { color:#c2b88e;font-size:9px; }
+.member-contactless svg { stroke:#d9c27c; }
+.member-balance-row { border-color:rgba(238,207,130,.15); }
+.member-balance-label { color:#c7b879;font-size:8px; }
+.member-balance-row .balance { color:#fff;font-size:31px;text-shadow:0 0 20px rgba(230,196,110,.2); }
+.member-currency { border-color:rgba(234,202,122,.28);background:rgba(218,180,83,.08);color:#ead796; }
+.member-card-actions .addfund-btn,.member-card-actions .withdraw-btn { min-height:39px;border-radius:12px;font-size:9px; }
+.member-card-actions .addfund-btn { background:linear-gradient(135deg,#f4e2ad,#cfaa58);color:#17140c;border-color:rgba(255,236,175,.65); }
+.member-card-actions .addfund-btn .icon { stroke:#17140c; }
+.member-card-actions .withdraw-btn { border-color:rgba(239,210,137,.32);background:rgba(255,255,255,.065);color:#f5f0e0; }
+.member-card-actions .withdraw-btn .icon { stroke:#f2dda3; }
+.home-withdraw-min { color:#aa9b6b;font-size:7px;letter-spacing:.3px; }
+.member-card-back .member-card-topline { margin-bottom:10px; }
+.member-back-stripe { position:relative;z-index:1;height:34px;flex:0 0 34px;margin:5px -18px 11px;background:linear-gradient(90deg,#050605,#28291f 48%,#080a08);box-shadow:inset 0 1px rgba(255,255,255,.08),0 1px rgba(255,255,255,.04); }
+.member-back-content { position:relative;z-index:1;display:flex;flex:1;flex-direction:column;justify-content:space-between;gap:9px;margin:0;padding:0 2px; }
+.member-back-holder { display:grid;gap:3px; }
+.member-back-label { color:#a99a67;font-size:7px;font-weight:850;letter-spacing:1.35px; }
+.member-back-holder strong { overflow:hidden;color:#f4f1e8;font-size:14px;text-overflow:ellipsis;white-space:nowrap; }
+.member-back-id-row { display:flex;align-items:center;justify-content:space-between;gap:10px; }
+.member-back-id-row code { color:#eee7d1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;letter-spacing:1px; }
+.member-back-metrics { display:grid;grid-template-columns:1fr 1fr;gap:9px; }
+.member-back-balance,.member-back-xp { display:flex;min-width:0;flex-direction:column;gap:5px;padding:9px 10px;border:1px solid rgba(232,198,113,.2);border-radius:12px;background:linear-gradient(110deg,rgba(214,178,89,.09),rgba(255,255,255,.025)); }
+.member-back-balance span,.member-back-xp span { color:#a99a67;font-size:7px;font-weight:850;letter-spacing:.8px; }
+.member-back-balance b,.member-back-xp b { overflow:hidden;color:#f4dda0;font-size:14px;text-overflow:ellipsis;white-space:nowrap; }
+.member-card-back-footer { position:relative;z-index:1;display:flex;align-items:center;gap:5px;margin-top:10px;color:#9d987d;font-size:6px;font-weight:850;letter-spacing:.6px; }
+.member-card-back-footer svg { width:11px;height:11px;stroke:#d8c47f; }
+@media(max-width:360px) { .member-card { height:300px; } .member-card-face { padding:15px; } .member-back-stripe { margin-right:-15px;margin-left:-15px; } }
+
 /* iOS SAFARI */
 @supports (-webkit-touch-callout: none) {
   html, body {
@@ -944,11 +995,12 @@ html,body { background:#030303 !important;color:#eee !important; }
     <!-- COMBINED FLIPPABLE ID + BALANCE CARD -->
     <section class="member-card" id="memberCardSwipeArea" aria-label="Member card. Swipe horizontally to view account details; vertical scrolling remains enabled." tabindex="0">
       <div class="member-card-inner" id="memberCardInner">
-        <article class="member-card-face member-card-front glass">
+        <article class="member-card-face member-card-front glass" aria-hidden="false">
           <div class="member-card-topline">
-            <div class="member-card-brand"><span class="member-card-chip"><i data-lucide="shield-check"></i></span><span><b>TASK EARN</b><small>PREMIUM MEMBER</small></span></div>
+            <div class="member-card-brand"><span class="member-card-chip" aria-hidden="true"></span><span><b>TASK EARN</b><small>PREMIUM MEMBER · INR</small></span></div>
             <div class="member-card-tools">
               <button class="refresh-icon-btn" onclick="refreshBalance()" id="refreshBtn" aria-label="Refresh balance"><i data-lucide="refresh-cw" class="icon"></i></button>
+              <button class="member-card-flip" type="button" onclick="flipMemberCard()" aria-label="Show member overview"><i data-lucide="rotate-3d"></i></button>
             </div>
           </div>
           <div class="member-identity-row">
@@ -973,18 +1025,21 @@ html,body { background:#030303 !important;color:#eee !important; }
           <div class="home-withdraw-min" id="homeWithdrawMin">Minimum withdrawal: ₹10</div>
         </article>
 
-        <article class="member-card-face member-card-back glass">
+        <article class="member-card-face member-card-back glass" aria-hidden="true">
           <div class="member-card-topline">
-            <div class="member-card-brand"><span class="member-card-chip"><i data-lucide="scan-line"></i></span><span><b>MEMBER DETAILS</b><small>SWIPE BACK TO HOME</small></span></div>
+            <div class="member-card-brand"><span class="member-card-chip" aria-hidden="true"></span><span><b>MEMBER OVERVIEW</b><small>SWIPE OR TAP TO RETURN</small></span></div>
+            <button class="member-card-flip" type="button" onclick="flipMemberCard()" aria-label="Return to wallet card"><i data-lucide="rotate-3d"></i></button>
           </div>
+          <div class="member-back-stripe" aria-hidden="true"></div>
           <div class="member-back-content">
-            <span class="member-back-label">ACCOUNT HOLDER</span>
-            <strong id="memberBackName">Loading...</strong>
-            <span class="member-back-label">TELEGRAM USER ID</span>
-            <code id="memberBackId">-</code>
-            <div class="member-back-balance"><span>AVAILABLE BALANCE</span><b id="memberBackBalance">₹0.00</b></div>
+            <div class="member-back-holder"><span class="member-back-label">ACCOUNT HOLDER</span><strong id="memberBackName">Loading...</strong></div>
+            <div class="member-back-id-row"><span class="member-back-label">MEMBER ID</span><code id="memberBackId">-</code></div>
+            <div class="member-back-metrics">
+              <div class="member-back-balance"><span>WALLET BALANCE</span><b id="memberBackBalance">₹0.00</b></div>
+              <div class="member-back-xp"><span>LEVEL XP</span><b id="memberBackXp">0.0 XP</b></div>
+            </div>
           </div>
-          <div class="member-card-back-footer"><i data-lucide="lock-keyhole"></i><span>YOUR ACCOUNT DETAILS ARE SECURE</span></div>
+          <div class="member-card-back-footer"><i data-lucide="shield-check"></i><span>DAILY BONUS ADDS XP ONLY · ACCOUNT SECURE</span></div>
         </article>
       </div>
     </section>
@@ -1329,7 +1384,9 @@ async function apiCall(endpoint, options = {}) {
 function flipMemberCard() {
   const card = document.getElementById('memberCardInner');
   if (!card) return;
-  card.classList.toggle('is-flipped');
+  const flipped = card.classList.toggle('is-flipped');
+  card.querySelector('.member-card-front')?.setAttribute('aria-hidden', String(flipped));
+  card.querySelector('.member-card-back')?.setAttribute('aria-hidden', String(!flipped));
   haptic('light');
 }
 
@@ -1345,6 +1402,7 @@ function attachMemberCardSwipe() {
     startX = event.clientX;
     startY = event.clientY;
     started = true;
+    try { area.setPointerCapture(event.pointerId); } catch (e) {}
   }, { passive: true });
   area.addEventListener('pointerup', event => {
     if (!started) return;
@@ -1356,6 +1414,7 @@ function attachMemberCardSwipe() {
     const flipped = card.classList.contains('is-flipped');
     if ((dx < 0 && !flipped) || (dx > 0 && flipped)) flipMemberCard();
   }, { passive: true });
+  area.addEventListener('pointercancel', () => { started = false; }, { passive: true });
   area.addEventListener('keydown', event => {
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       event.preventDefault();
@@ -1553,6 +1612,7 @@ async function loadUser() {
   document.getElementById('memberBackName').textContent = displayName;
   document.getElementById('memberBackId').textContent = String(user.userId);
   document.getElementById('memberBackBalance').textContent = formattedBalance;
+  document.getElementById('memberBackXp').textContent = (Number(user.xp) || 0).toFixed(1) + ' XP';
 
   // Show every linked destination on Home, not just the first one.
   const linkedStatus = document.getElementById('linkedStatus');
