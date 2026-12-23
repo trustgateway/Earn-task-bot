@@ -4580,10 +4580,7 @@ function getWalletKeyboard(inlineStyles, depositEnabled) {
     { text: "📊 " + toSmallCaps("Balance Statement"), callback_data: "wallet_statement", style: inlineStyles.balance_statement || "primary" },
     { text: "💸 " + toSmallCaps("Withdraw"), callback_data: "wallet_withdraw", style: "primary" }
   ]);
-  rows.push([
-    { text: "🎁 " + toSmallCaps("Daily Bonus"), callback_data: "bonus_style_menu", style: "success" },
-    { text: "🔄 " + toSmallCaps("Refresh"), callback_data: "wallet_refresh", style: "primary" }
-  ]);
+  rows.push([{ text: "🔄 " + toSmallCaps("Refresh"), callback_data: "wallet_refresh", style: "primary" }]);
   rows.push([{ text: "💰 " + toSmallCaps("Live Fund"), callback_data: "live_fund", style: inlineStyles.live_fund || "primary" }]);
   return { inline_keyboard: rows };
 }
@@ -4591,11 +4588,30 @@ function getWalletKeyboard(inlineStyles, depositEnabled) {
 function getBonusStyleKeyboard() {
   return { inline_keyboard: Object.keys(BONUS_STYLES).map(function(key) {
     var style = BONUS_STYLES[key];
-    return [{ text: style.emoji + " " + style.label, callback_data: "bonus_style_" + key }];
-  }) };
+    return [{ text: style.emoji + " " + style.label + " · +6 XP", callback_data: "bonus_style_" + key, style: "success" }];
+  }).concat([[{ text: "🔙 Back to Gift Code", callback_data: "gift_bonus_menu", style: "primary" }]]) };
 }
 
-async function sendBonusStyleMenu(ctx) {
+function getGiftBonusKeyboard() {
+  var rows = [[{ text: "🎟️ Redeem Gift Code", callback_data: "gift_redeem_start", style: "primary" }]];
+  Object.keys(BONUS_STYLES).forEach(function(key) {
+    var style = BONUS_STYLES[key];
+    rows.push([{ text: style.emoji + " " + style.label + " · +6 XP", callback_data: "bonus_style_" + key, style: "success" }]);
+  });
+  return { inline_keyboard: rows };
+}
+
+async function sendGiftBonusMenu(ctx, isEdit) {
+  var userId = ctx.from && ctx.from.id;
+  if (!userId) return;
+  var user = await User.findOne({ userId: userId }).lean();
+  if (!user) return ctx.reply("യൂസർ പ്രൊഫൈൽ കണ്ടെത്തിയില്ല. ദയവായി /start നൽകുക.");
+  var text = "🎟️ <b>Gift Code & Daily Bonus</b>\n\nRedeem a gift code or choose one of the bonus styles below. Daily bonus gives XP only; your cash balance stays unchanged.";
+  if (isEdit && ctx.callbackQuery) return ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: getGiftBonusKeyboard() }).catch(() => { });
+  return ctx.reply(text, { parse_mode: "HTML", reply_markup: getGiftBonusKeyboard() });
+}
+
+async function sendBonusStyleMenu(ctx, isEdit) {
   var userId = ctx.from && ctx.from.id;
   if (!userId) return;
   var user = await User.findOne({ userId: userId }).lean();
@@ -4603,9 +4619,13 @@ async function sendBonusStyleMenu(ctx) {
   var cooldownMs = 24 * 60 * 60 * 1000;
   var lastClaim = user.lastDailyBonusAt ? new Date(user.lastDailyBonusAt).getTime() : 0;
   if (lastClaim && Date.now() - lastClaim < cooldownMs) {
-    return ctx.reply("🤕 Already Claimed Bonus Amount.\n\n🎁 Wait " + formatRemainingTime(cooldownMs - (Date.now() - lastClaim)) + " !!");
+    var waitText = "🤕 Already Claimed Bonus Amount.\n\n🎁 Wait " + formatRemainingTime(cooldownMs - (Date.now() - lastClaim)) + " !!";
+    if (isEdit && ctx.callbackQuery) return ctx.editMessageText(waitText, { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "gift_bonus_menu", style: "primary" }]] } }).catch(() => { });
+    return ctx.reply(waitText, { reply_markup: { inline_keyboard: [[{ text: "Back to Gift Code", callback_data: "gift_bonus_menu", style: "primary" }]] } });
   }
-  return ctx.reply("🎁 Choose Your Bonus Style:", { reply_markup: getBonusStyleKeyboard() });
+  var menuText = "🎁 <b>Choose Your Bonus Style</b>\n\nEach style gives +6 XP. XP increases your level; your cash balance is unchanged.";
+  if (isEdit && ctx.callbackQuery) return ctx.editMessageText(menuText, { parse_mode: "HTML", reply_markup: getBonusStyleKeyboard() }).catch(() => { });
+  return ctx.reply(menuText, { parse_mode: "HTML", reply_markup: getBonusStyleKeyboard() });
 }
 
 async function claimBonusWithStyle(ctx, styleKey) {
@@ -4622,7 +4642,7 @@ async function claimBonusWithStyle(ctx, styleKey) {
       { lastDailyBonusAt: { $lte: cutoff } }
     ]
   }, {
-    $inc: { balance: style.amount, xp: style.amount },
+    $inc: { xp: style.amount },
     $set: { lastDailyBonusAt: now, lastBonusStyle: style.key }
   }, { new: true }).lean();
   if (!updated) {
@@ -4633,8 +4653,7 @@ async function claimBonusWithStyle(ctx, styleKey) {
     return ctx.reply("🤕 Already Claimed Bonus Amount.\n\n🎁 Wait " + formatRemainingTime(remaining) + " !!");
   }
   try { await ctx.replyWithDice(style.emoji); } catch (_) { }
-  await logBalanceHistory(userId, "Daily Bonus (" + style.emoji + " " + style.label + ")", style.amount);
-  return ctx.reply("🎁 Bonus " + style.amount + " Rs. Claimed Successfully !!\n⚡ XP: " + Number(updated.xp || 0).toFixed(1));
+  return ctx.reply("🎁 Daily Bonus claimed: +" + style.amount + " XP\n⚡ Level XP: " + Number(updated.xp || 0).toFixed(1) + "\n💰 Cash balance unchanged.");
 }
 
 async function sendBalancePage(ctx, edit, animate) {
@@ -4653,7 +4672,8 @@ async function sendBalancePage(ctx, edit, animate) {
     if (isRefresh && global.lastBalance[userId] !== undefined) startBalance = global.lastBalance[userId];
     global.lastBalance[userId] = newBalance;
     var balanceDisplay = formatBalance(newBalance);
-    var msg = welcomeText + "\n\n🔵 " + toSmallCaps("Wallet ID") + " ➝ <code>" + userId + "</code>\n🧾 " + toSmallCaps("Balance") + " ➝ <code>" + balanceDisplay + "</code>\n\n<blockquote>" + footerText + "</blockquote>";
+    var xpDisplay = (Number(user.xp) || 0).toFixed(1);
+    var msg = welcomeText + "\n\n🔵 " + toSmallCaps("Wallet ID") + " ➝ <code>" + userId + "</code>\n🧾 " + toSmallCaps("Balance") + " ➝ <code>" + balanceDisplay + "</code>\n⚡ " + toSmallCaps("Level") + " ➝ <code>" + xpDisplay + " XP</code>\n\n<blockquote>" + footerText + "</blockquote>";
     var inlineStyles = await getConfig("inline_button_styles", {});
     var depositEnabled = await getConfig("deposit_enabled", false);
     var kb = getWalletKeyboard(inlineStyles, depositEnabled);
@@ -4691,13 +4711,13 @@ async function sendBalancePage(ctx, edit, animate) {
     } catch (htmlErr) {
       var plainWelcome = String(welcomeText).replace(/<[^>]*>/g, "");
       var plainFooter = String(footerText).replace(/<[^>]*>/g, "");
-      var plainMsg = plainWelcome + "\n\n🔵 Wallet ID ➝ " + userId + "\n🧾 Balance ➝ " + balanceDisplay + "\n\n" + plainFooter;
+      var plainMsg = plainWelcome + "\n\n🔵 Wallet ID ➝ " + userId + "\n🧾 Balance ➝ " + balanceDisplay + "\n⚡ Level ➝ " + xpDisplay + " XP\n\n" + plainFooter;
       if (edit && ctx.callbackQuery) await ctx.editMessageText(plainMsg, { reply_markup: kb }).catch(() => { });
       else await ctx.reply(plainMsg, { reply_markup: kb }).catch(() => { });
     }
   } catch (e) {
     console.error("sendBalancePage error:", e.message);
-    try { await ctx.reply("💰 Balance: " + RUPEE + (await getUser(ctx.from.id)).balance.toFixed(2)).catch(() => { }); } catch (_) { }
+    try { var fallbackUser = await getUser(ctx.from.id); await ctx.reply("💰 Balance: " + RUPEE + Number(fallbackUser.balance || 0).toFixed(2) + "\n⚡ Level: " + (Number(fallbackUser.xp) || 0).toFixed(1) + " XP").catch(() => { }); } catch (_) { }
   }
 }
 
@@ -4835,9 +4855,31 @@ bot.callbackQuery("wallet_withdraw", async (ctx) => {
   return ctx.editMessageText("<b>Choose a withdrawal method</b>", { parse_mode: "HTML", reply_markup: { inline_keyboard: buttons } }).catch(() => { });
 });
 
+bot.callbackQuery("gift_bonus_menu", async (ctx) => {
+  await ctx.answerCallbackQuery().catch(() => { });
+  await sendGiftBonusMenu(ctx, true);
+});
+
+bot.callbackQuery("gift_bonus_daily", async (ctx) => {
+  await ctx.answerCallbackQuery().catch(() => { });
+  await sendBonusStyleMenu(ctx, true);
+});
+
+bot.callbackQuery("gift_redeem_start", async (ctx) => {
+  await ctx.answerCallbackQuery().catch(() => { });
+  userState[ctx.from.id] = "WAITING_FOR_GIFT_REDEEM";
+  await ctx.editMessageText("🎟️ <b>Redeem Gift Code</b>\n\nSend your gift code:", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "gift_redeem_cancel", style: "danger" }]] } }).catch(() => { });
+});
+
+bot.callbackQuery("gift_redeem_cancel", async (ctx) => {
+  await ctx.answerCallbackQuery({ text: "Cancelled" }).catch(() => { });
+  delete userState[ctx.from.id];
+  await sendGiftBonusMenu(ctx, true);
+});
+
 bot.callbackQuery("bonus_style_menu", async (ctx) => {
   await ctx.answerCallbackQuery().catch(() => { });
-  await sendBonusStyleMenu(ctx);
+  await sendBonusStyleMenu(ctx, true);
 });
 
 Object.keys(BONUS_STYLES).forEach(function(styleKey) {
@@ -5514,9 +5556,12 @@ async function submitTaskReferValue(ctx, taskId, referValue) {
   }
 }
 
-// Daily Bonus shortcut text handlers must run before the general text router.
+// These shortcuts run before the general text router; Gift Code still supports code redemption.
+bot.hears(["Gift Code", "🎁 Gift Code"], async (ctx) => {
+  await sendGiftBonusMenu(ctx, false);
+});
 bot.hears(["Daily Bonus", "🎁 Daily Bonus", "ഡെയിലി ബോണസ്"], async (ctx) => {
-  await sendBonusStyleMenu(ctx);
+  await sendBonusStyleMenu(ctx, false);
 });
 
 bot.on("message:text", async (ctx, next) => {
@@ -5819,8 +5864,7 @@ bot.on("message:text", async (ctx, next) => {
         return ctx.reply("<b>Available Tasks</b>", { reply_markup: { inline_keyboard: taskButtons }, parse_mode: "HTML" }).catch(() => { });
       } catch (e) { return ctx.reply("❌ Error loading tasks.", { parse_mode: "HTML" }).catch(() => { }); }
     } else if (matchedKey === "btn_gift") {
-      userState[userId] = "WAITING_FOR_GIFT_REDEEM";
-      return ctx.reply("🎁 Gift Code\n\nSend Gift Code To Claim Reward!", { parse_mode: "HTML" }).catch(() => { });
+      return sendGiftBonusMenu(ctx, false);
     } else if (matchedKey === "btn_quickpay") {
       var qpEnabled = await getConfig("quick_pay_enabled", true);
       if (!qpEnabled) return ctx.reply("⚠️ Quick Pay is currently disabled.", { parse_mode: "HTML" }).catch(() => { });
