@@ -41,6 +41,35 @@ if (!BOT_TOKEN || !MONGO_URI) {
 }
 
 const bot = new Bot(BOT_TOKEN);
+
+// Enforce Maintenance/Disabled mode for every Telegram update, not only /start.
+bot.use(async (ctx, next) => {
+  var telegramId = ctx.from && Number(ctx.from.id);
+  if (!telegramId) return next();
+  var botStatus = await getConfig("bot_status", "active");
+  if (botStatus !== "maintenance" && botStatus !== "disabled") return next();
+  if (await isAdmin(telegramId)) return next();
+
+  var configuredText = botStatus === "maintenance"
+    ? await getConfig("bot_maintenance_text", "⚠️ Bot is under maintenance. Please try again later.")
+    : await getConfig("bot_off_text", "❌ Bot is currently disabled.");
+  if (ctx.callbackQuery) {
+    var alertText = String(configuredText || "Bot unavailable.").replace(/<[^>]*>/g, "").slice(0, 190);
+    await ctx.answerCallbackQuery({ text: alertText, show_alert: true }).catch(() => { });
+    return;
+  }
+  if (ctx.inlineQuery) {
+    await ctx.answerInlineQuery([], { cache_time: 1, is_personal: true }).catch(() => { });
+    return;
+  }
+  if (ctx.message) {
+    await ctx.reply(String(configuredText || "Bot unavailable."), { parse_mode: "HTML" }).catch(async () => {
+      await ctx.reply(String(configuredText || "Bot unavailable.").replace(/<[^>]*>/g, "")).catch(() => { });
+    });
+  }
+  return;
+});
+
 const userState = {};
 const CURRENT_LAYOUT_VERSION = "v3.0.0";
 
@@ -426,6 +455,8 @@ const userSchema = new mongoose.Schema({
   balance: { type: Number, default: 0 },
   xp: { type: Number, default: 0 },
   lastDailyBonusAt: { type: Date, default: null },
+  // Separate successful payout timestamp so claims from the older XP-only flow don't lock users out.
+  lastDailyBonusPaidAt: { type: Date, default: null },
   lastBonusStyle: { type: String, default: "" },
   walletId: { type: String, default: "" },
   walletAccount: { type: String, default: "Not Set" },
@@ -4078,16 +4109,55 @@ bot.callbackQuery("adm_find_user", async (ctx) => {
   await ctx.editMessageText("<b>Find User Details</b>\n\n📝 Send User ID:", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "admin", style: "primary" }]] } }).catch(() => { });
 });
 
-bot.callbackQuery(/^user_detail_/, async (ctx) => {
-  ctx.answerCallbackQuery().catch(() => { });
-  if (!(await isAdmin(ctx.from.id))) return;
-  var uid = parseInt(ctx.callbackQuery.data.replace("user_detail_", ""), 10);
-  var u = await User.findOne({ userId: uid }).lean();
-  if (!u) return;
-  var approvedCount = await Withdrawal.countDocuments({ userId: uid, status: "Approved" });
-  var totalWdArr = await Withdrawal.aggregate([{ $match: { userId: uid, status: "Approved" } }, { $group: { _id: null, total: { $sum: "$amount" } } }]);
-  var totalWd = totalWdArr[0] ? totalWdArr[0].total : 0;
-  var bodyText = "Name: " + (u.firstName || "User") + "\nID: " + uid + "\nUsername: " + (u.username ? "@" + u.username : "None") + "\n\nBalance: " + formatBalance(u.balance) + "\nTotal Withdrawn: " + RUPEE + totalWd.toFixed(2) + "\nWithdraw Count: " + approvedCount + "\n\nJoined: " + formatDateTime(u.createdAt);
+async function findAdminUserById(userId) {
+  var uid = Number(userId);
+  if (!Number.isSafeInteger(uid) || uid <= 0) return null;
+  var user = await User.findOne({ userId: uid }).lean();
+  if (user) return user;
+
+  // Handle legacy rows where the Telegram ID was stored under another key/type.
+  var raw = await User.collection.findOne({ $or: [
+    { userId: String(uid) }, { telegramId: uid }, { telegramId: String(uid) }, { telegram_id: uid }, { telegram_id: String(uid) }
+  ] });
+  if (raw) {
+    if (!raw.userId) {
+      await User.collection.updateOne({ _id: raw._id, userId: { $exists: false } }, { $set: { userId: uid, walletId: raw.walletId || String(uid) } }).catch(() => { });
+      raw = await User.collection.findOne({ _id: raw._id }) || raw;
+    }
+    raw.userId = Number(raw.userId || raw.telegramId || raw.telegram_id || uid);
+    return raw;
+  }
+
+  // Recover a basic User row if a legacy registration log survived a user-row loss.
+  var newUser = await NewUserLog.findOne({ userId: uid }).lean();
+  if (newUser) return User.findOneAndUpdate({ userId: uid }, {
+    $setOnInsert: {
+      walletId: String(uid), firstName: newUser.firstName || "", username: newUser.username || "",
+      createdAt: newUser.startTime || new Date()
+    }
+  }, { upsert: true, new: true, setDefaultsOnInsert: true }).lean();
+  return null;
+}
+
+async function showAdminUserDetails(ctx, requestedId, editMessage) {
+  var u = await findAdminUserById(requestedId);
+  if (!u) {
+    var notFound = "❌ User " + escapeHtml(requestedId) + " was not found in the user database.";
+    if (editMessage && ctx.callbackQuery) return ctx.editMessageText(notFound, { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "admin", style: "primary" }]] } }).catch(() => { });
+    return ctx.reply(notFound, { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "admin", style: "primary" }]] } }).catch(() => { });
+  }
+  var uid = Number(u.userId || u.telegramId || u.telegram_id || requestedId);
+  var queryIds = [uid, String(uid)];
+  var results = await Promise.all([
+    Withdrawal.countDocuments({ userId: { $in: queryIds }, status: "Approved" }),
+    Withdrawal.aggregate([{ $match: { userId: { $in: queryIds }, status: "Approved" } }, { $group: { _id: null, total: { $sum: "$amount" } } }])
+  ]);
+  var approvedCount = results[0];
+  var totalWd = results[1][0] ? Number(results[1][0].total) : 0;
+  var fullName = [u.firstName || u.first_name, u.lastName || u.last_name].filter(Boolean).join(" ") || "User";
+  var username = u.username ? "@" + String(u.username).replace(/^@/, "") : "None";
+  var joined = u.createdAt ? formatDateTime(u.createdAt) : "Unknown";
+  var bodyText = "Name: " + escapeHtml(fullName) + "\nID: " + uid + "\nUsername: " + escapeHtml(username) + "\n\nBalance: " + formatBalance(u.balance) + "\nLevel XP: " + (Number(u.xp) || 0).toFixed(1) + "\nTotal Withdrawn: " + RUPEE + totalWd.toFixed(2) + "\nWithdraw Count: " + approvedCount + "\n\nJoined: " + joined;
   var text = "<b>User Details</b>\n\n<blockquote>" + bodyText + "</blockquote>";
   var kb = new InlineKeyboard()
     .row({ text: "Linked Withdraw", callback_data: "user_linked_" + uid, style: "primary" })
@@ -4096,7 +4166,17 @@ bot.callbackQuery(/^user_detail_/, async (ctx) => {
     .row({ text: "Add Balance", callback_data: "user_add_bal_" + uid, style: "success" }, { text: "Remove Balance", callback_data: "user_rem_bal_" + uid, style: "danger" })
     .row({ text: "Send Message", callback_data: "user_send_msg_" + uid, style: "primary" }, { text: "Ban/Unban", callback_data: "user_ban_" + uid, style: "danger" })
     .row({ text: "Back", callback_data: "admin", style: "primary" });
-  await ctx.editMessageText(text, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
+  if (editMessage && ctx.callbackQuery) return ctx.editMessageText(text, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
+  return ctx.reply(text, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
+}
+
+bot.callbackQuery(/^user_detail_/, async (ctx) => {
+  await ctx.answerCallbackQuery().catch(() => { });
+  if (!(await isAdmin(ctx.from.id))) return;
+  var uidText = ctx.callbackQuery.data.replace("user_detail_", "");
+  var uid = /^\d+$/.test(uidText) ? Number(uidText) : NaN;
+  if (!Number.isSafeInteger(uid)) return ctx.answerCallbackQuery({ text: "Invalid user ID", show_alert: true }).catch(() => { });
+  await showAdminUserDetails(ctx, uid, true);
 });
 
 bot.callbackQuery(/^user_linked_/, async (ctx) => {
@@ -4541,11 +4621,11 @@ bot.callbackQuery("check_join", async (ctx) => {
 global.lastBalance = global.lastBalance || {};
 
 const BONUS_STYLES = {
-  dice: { key: "dice", emoji: "🎲", label: "Dice", amount: 6 },
-  dart: { key: "dart", emoji: "🎯", label: "Dart", amount: 6 },
-  basketball: { key: "basketball", emoji: "🏀", label: "Basketball", amount: 6 },
-  football: { key: "football", emoji: "⚽", label: "Football", amount: 6 },
-  bowling: { key: "bowling", emoji: "🎳", label: "Bowling", amount: 6 }
+  dice: { key: "dice", emoji: "🎲", label: "Dice" },
+  dart: { key: "dart", emoji: "🎯", label: "Dart" },
+  basketball: { key: "basketball", emoji: "🏀", label: "Basketball" },
+  football: { key: "football", emoji: "⚽", label: "Football" },
+  bowling: { key: "bowling", emoji: "🎳", label: "Bowling" }
 };
 
 function formatWalletStatement(user) {
@@ -4576,10 +4656,7 @@ function getWalletKeyboard(inlineStyles, depositEnabled) {
   inlineStyles = inlineStyles || {};
   var rows = [];
   if (depositEnabled) rows.push([{ text: "💰 " + toSmallCaps("Deposit"), callback_data: "user_deposit", style: inlineStyles.deposit || "primary" }]);
-  rows.push([
-    { text: "📊 " + toSmallCaps("Balance Statement"), callback_data: "wallet_statement", style: inlineStyles.balance_statement || "primary" },
-    { text: "💸 " + toSmallCaps("Withdraw"), callback_data: "wallet_withdraw", style: "primary" }
-  ]);
+  rows.push([{ text: "📊 " + toSmallCaps("Balance Statement"), callback_data: "wallet_statement", style: inlineStyles.balance_statement || "primary" }]);
   rows.push([{ text: "🔄 " + toSmallCaps("Refresh"), callback_data: "wallet_refresh", style: "primary" }]);
   rows.push([{ text: "💰 " + toSmallCaps("Live Fund"), callback_data: "live_fund", style: inlineStyles.live_fund || "primary" }]);
   return { inline_keyboard: rows };
@@ -4588,17 +4665,15 @@ function getWalletKeyboard(inlineStyles, depositEnabled) {
 function getBonusStyleKeyboard() {
   return { inline_keyboard: Object.keys(BONUS_STYLES).map(function(key) {
     var style = BONUS_STYLES[key];
-    return [{ text: style.emoji + " " + style.label + " · +6 XP", callback_data: "bonus_style_" + key, style: "success" }];
+    return [{ text: style.emoji, callback_data: "bonus_style_" + key, style: "success" }];
   }).concat([[{ text: "🔙 Back to Gift Code", callback_data: "gift_bonus_menu", style: "primary" }]]) };
 }
 
 function getGiftBonusKeyboard() {
-  var rows = [[{ text: "🎟️ Redeem Gift Code", callback_data: "gift_redeem_start", style: "primary" }]];
-  Object.keys(BONUS_STYLES).forEach(function(key) {
-    var style = BONUS_STYLES[key];
-    rows.push([{ text: style.emoji + " " + style.label + " · +6 XP", callback_data: "bonus_style_" + key, style: "success" }]);
-  });
-  return { inline_keyboard: rows };
+  return { inline_keyboard: [
+    [{ text: "🎟️ Gift Code", callback_data: "gift_redeem_start", style: "primary" }],
+    [{ text: "🎁 Daily Bonus", callback_data: "gift_bonus_daily", style: "success" }]
+  ] };
 }
 
 async function sendGiftBonusMenu(ctx, isEdit) {
@@ -4606,7 +4681,7 @@ async function sendGiftBonusMenu(ctx, isEdit) {
   if (!userId) return;
   var user = await User.findOne({ userId: userId }).lean();
   if (!user) return ctx.reply("യൂസർ പ്രൊഫൈൽ കണ്ടെത്തിയില്ല. ദയവായി /start നൽകുക.");
-  var text = "🎟️ <b>Gift Code & Daily Bonus</b>\n\nRedeem a gift code or choose one of the bonus styles below. Daily bonus gives XP only; your cash balance stays unchanged.";
+  var text = "🎁 <b>Gift Code</b>\n\nChoose one option:";
   if (isEdit && ctx.callbackQuery) return ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: getGiftBonusKeyboard() }).catch(() => { });
   return ctx.reply(text, { parse_mode: "HTML", reply_markup: getGiftBonusKeyboard() });
 }
@@ -4617,43 +4692,79 @@ async function sendBonusStyleMenu(ctx, isEdit) {
   var user = await User.findOne({ userId: userId }).lean();
   if (!user) return ctx.reply("യൂസർ പ്രൊഫൈൽ കണ്ടെത്തിയില്ല. ദയവായി /start നൽകുക.");
   var cooldownMs = 24 * 60 * 60 * 1000;
-  var lastClaim = user.lastDailyBonusAt ? new Date(user.lastDailyBonusAt).getTime() : 0;
+  var lastClaim = user.lastDailyBonusPaidAt ? new Date(user.lastDailyBonusPaidAt).getTime() : 0;
   if (lastClaim && Date.now() - lastClaim < cooldownMs) {
     var waitText = "🤕 Already Claimed Bonus Amount.\n\n🎁 Wait " + formatRemainingTime(cooldownMs - (Date.now() - lastClaim)) + " !!";
     if (isEdit && ctx.callbackQuery) return ctx.editMessageText(waitText, { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "gift_bonus_menu", style: "primary" }]] } }).catch(() => { });
     return ctx.reply(waitText, { reply_markup: { inline_keyboard: [[{ text: "Back to Gift Code", callback_data: "gift_bonus_menu", style: "primary" }]] } });
   }
-  var menuText = "🎁 <b>Choose Your Bonus Style</b>\n\nEach style gives +6 XP. XP increases your level; your cash balance is unchanged.";
+  var menuText = "🎁 <b>Choose Your Bonus Style</b>\n\nTelegram will roll the selected style. The value shown on the dice is added to both your cash balance and XP.";
   if (isEdit && ctx.callbackQuery) return ctx.editMessageText(menuText, { parse_mode: "HTML", reply_markup: getBonusStyleKeyboard() }).catch(() => { });
   return ctx.reply(menuText, { parse_mode: "HTML", reply_markup: getBonusStyleKeyboard() });
 }
 
 async function claimBonusWithStyle(ctx, styleKey) {
   var style = BONUS_STYLES[styleKey];
-  var userId = ctx.from && ctx.from.id;
+  var userId = ctx.from && Number(ctx.from.id);
   if (!style || !userId) return;
+
+  var cooldownMs = 24 * 60 * 60 * 1000;
   var now = new Date();
-  var cutoff = new Date(now.getTime() - 24 * 60 * 60 * 1000);
-  var updated = await User.findOneAndUpdate({
-    userId: userId,
-    $or: [
-      { lastDailyBonusAt: { $exists: false } },
-      { lastDailyBonusAt: null },
-      { lastDailyBonusAt: { $lte: cutoff } }
-    ]
-  }, {
-    $inc: { xp: style.amount },
-    $set: { lastDailyBonusAt: now, lastBonusStyle: style.key }
-  }, { new: true }).lean();
+  var cutoff = new Date(now.getTime() - cooldownMs);
+  var existing = await User.findOne({ userId: userId }).lean();
+  if (!existing) return ctx.reply("യൂസർ പ്രൊഫൈൽ കണ്ടെത്തിയില്ല. ദയവായി /start നൽകുക.");
+
+  // Only successful balance payouts start the cooldown; legacy XP-only claims did not pay cash.
+  var lastClaim = existing.lastDailyBonusPaidAt ? new Date(existing.lastDailyBonusPaidAt) : null;
+  if (lastClaim && Number.isFinite(lastClaim.getTime()) && now.getTime() - lastClaim.getTime() < cooldownMs) {
+    var remainingMs = cooldownMs - (now.getTime() - lastClaim.getTime());
+    return ctx.reply("🤕 Already Claimed Bonus Amount.\n\n🎁 Wait " + formatRemainingTime(remainingMs) + " !!");
+  }
+
+  // The amount is the actual Telegram dice result, not a fixed six.
+  var rolledValue = null;
+  try {
+    var diceMessage = await ctx.replyWithDice(style.emoji);
+    var telegramValue = Number(diceMessage && diceMessage.dice && diceMessage.dice.value);
+    if (Number.isFinite(telegramValue) && telegramValue > 0) rolledValue = telegramValue;
+  } catch (_) { }
+  if (!Number.isInteger(rolledValue) || rolledValue < 1 || rolledValue > 6) {
+    return ctx.reply("❌ Telegram did not return a valid roll. Please try again.");
+  }
+  var amount = rolledValue;
+
+  // Atomic 24-hour cooldown prevents concurrent double claims.
+  var updated;
+  try {
+    updated = await User.findOneAndUpdate({
+      userId: userId,
+      $or: [
+        { lastDailyBonusPaidAt: { $exists: false } },
+        { lastDailyBonusPaidAt: null },
+        { lastDailyBonusPaidAt: { $lte: cutoff } }
+      ]
+    }, {
+      $inc: { balance: amount, xp: amount },
+      $set: { lastDailyBonusAt: now, lastDailyBonusPaidAt: now, lastBonusStyle: style.key }
+    }, { new: true }).lean();
+  } catch (error) {
+    console.error("Daily bonus update error:", error && error.message || error);
+    return ctx.reply("❌ Bonus could not be saved. Please try again later.");
+  }
+
   if (!updated) {
-    var current = await User.findOne({ userId: userId }).lean();
-    if (!current) return ctx.reply("യൂസർ പ്രൊഫൈൽ കണ്ടെത്തിയില്ല. ദയവായി /start നൽകുക.");
-    var lastClaim = current.lastDailyBonusAt ? new Date(current.lastDailyBonusAt).getTime() : 0;
-    var remaining = lastClaim ? Math.max(0, 24 * 60 * 60 * 1000 - (Date.now() - lastClaim)) : 0;
+    var fresh = await User.findOne({ userId: userId }).lean();
+    var freshLast = fresh && fresh.lastDailyBonusPaidAt ? new Date(fresh.lastDailyBonusPaidAt).getTime() : Date.now();
+    var remaining = Math.max(0, cooldownMs - (Date.now() - freshLast));
     return ctx.reply("🤕 Already Claimed Bonus Amount.\n\n🎁 Wait " + formatRemainingTime(remaining) + " !!");
   }
-  try { await ctx.replyWithDice(style.emoji); } catch (_) { }
-  return ctx.reply("🎁 Daily Bonus claimed: +" + style.amount + " XP\n⚡ Level XP: " + Number(updated.xp || 0).toFixed(1) + "\n💰 Cash balance unchanged.");
+
+  await logBalanceHistory(userId, "Daily Bonus (" + style.emoji + " " + style.label + ")", amount);
+  return ctx.reply(
+    "🎁 Bonus " + amount + " Rs. Claimed Successfully !!\n\n🎲 Rolled: " + amount +
+    "\n💰 Balance: " + formatBalance(updated.balance) +
+    "\n⚡ Level XP: " + Number(updated.xp || 0).toFixed(1)
+  );
 }
 
 async function sendBalancePage(ctx, edit, animate) {
@@ -4684,7 +4795,7 @@ async function sendBalancePage(ctx, edit, animate) {
       if (edit && ctx.callbackQuery) {
         messageId = ctx.callbackQuery.message.message_id;
       } else {
-        var initialMsg = msg.replace(new RegExp(RUPEE + "[\\d,]+\\.\\d{2}"), RUPEE + "0.00");
+        var initialMsg = msg.replace(new RegExp(RUPEE + "[\d,]+\\.\d{2}"), RUPEE + "0.00");
         var sent = await ctx.reply(initialMsg, { reply_markup: kb, parse_mode: "HTML" }).catch(function() { return null; });
         if (sent) messageId = sent.message_id;
       }
@@ -4695,7 +4806,7 @@ async function sendBalancePage(ctx, edit, animate) {
           var progress = i / steps;
           var eased = 1 - Math.pow(1 - progress, 3);
           var currentBalance = startBalance + (diff * eased);
-          var animMsg = msg.replace(new RegExp(RUPEE + "[\\d,]+\\.\\d{2}"), RUPEE + currentBalance.toFixed(2));
+          var animMsg = msg.replace(new RegExp(RUPEE + "[\d,]+\\.\d{2}"), RUPEE + currentBalance.toFixed(2));
           try {
             await ctx.api.editMessageText(chatId, messageId, animMsg, { reply_markup: kb, parse_mode: "HTML" }).catch(function() { });
           } catch (e) { }
@@ -6101,12 +6212,13 @@ async function handleAdminTextInput(ctx, text, userId, state) {
       return true;
     }
     if (state === "WAITING_FOR_TRACKER_ID") {
+      var rawUserId = text.trim();
+      if (!/^\d+$/.test(rawUserId) || !Number.isSafeInteger(Number(rawUserId)) || Number(rawUserId) <= 0) {
+        await ctx.reply("❌ Enter a valid numeric Telegram User ID.", { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "admin", style: "primary" }]] } }).catch(() => { });
+        return true;
+      }
       delete userState[userId];
-      var tid5 = parseInt(text, 10);
-      if (isNaN(tid5)) { await ctx.reply("❌ Invalid!", { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "admin", style: "primary" }]] } }).catch(() => { }); return true; }
-      var tu7 = await User.findOne({ userId: tid5 });
-      if (!tu7) { await ctx.reply("❌ User not found!", { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "admin", style: "primary" }]] } }).catch(() => { }); return true; }
-      await ctx.reply("👤 Loading user <code>" + tid5 + "</code>...", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "View Details", callback_data: "user_detail_" + tid5, style: "primary" }]] } }).catch(() => { });
+      await showAdminUserDetails(ctx, Number(rawUserId), false);
       return true;
     }
     if (state === "WAITING_FOR_USER_MESSAGE") {
