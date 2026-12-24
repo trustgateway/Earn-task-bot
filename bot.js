@@ -405,11 +405,12 @@ function buildPayoutChannelMessage(methodLabel, userWithdrawalCount, userId, amo
   if (!Number.isFinite(netNumber)) netNumber = amountNumber;
   var taxNumber = Number(options.taxAmount);
   if (!Number.isFinite(taxNumber)) taxNumber = Math.max(0, amountNumber - netNumber);
-  var requestId = options.requestId || userWithdrawalCount || "-";
-  var rawAdminName = String(options.adminName || "admin");
+  var requestNumber = Number(userWithdrawalCount);
+  if (!Number.isFinite(requestNumber) || requestNumber < 1) requestNumber = 1;
+  var rawAdminName = String(options.adminName || "Admin").trim();
   var adminName = rawAdminName.charAt(0) === "@" ? "@" + rawAdminName.replace(/^@+/, "") : rawAdminName;
   var timestamp = options.timestampStr || getIstTimestamp(options.processTime || new Date());
-  var headerLine = "⚠️ <b>New " + escapeHtml(method) + " Payout Request! (#" + escapeHtml(requestId) + ")</b>";
+  var headerLine = "⚠️ <b>New " + escapeHtml(method) + " Payout Request! (#" + escapeHtml(requestNumber) + ")</b>";
   var userLink = '<a href="tg://user?id=' + escapeHtml(userId) + '"><b>' + escapeHtml(userId) + '</b></a>';
   var requestAmountLine = "Request Amount : <b><code>" + RUPEE + amountNumber.toFixed(2) + "</code></b>";
   var afterTaxLine = "Amount After Tax : <code>" + RUPEE + netNumber.toFixed(2) + "</code>" + (taxNumber > 0 ? " (-" + RUPEE + taxNumber.toFixed(2) + " tax)" : "");
@@ -424,7 +425,7 @@ function buildPayoutChannelMessage(methodLabel, userWithdrawalCount, userId, amo
     : "<code>" + escapeHtml(displayDetails) + "</code>";
   var responseText = "Pending";
   if (isTerminal) {
-    responseText = status + " by @" + adminName + " at " + timestamp;
+    responseText = status + " by " + adminName + " at " + timestamp;
   } else if (statusText && String(statusText).toLowerCase() !== "pending") {
     responseText = String(statusText);
   }
