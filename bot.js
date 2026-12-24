@@ -756,11 +756,13 @@ const upiPaymentSchema = new mongoose.Schema({
   userId: { type: Number, required: true },
   amount: { type: Number, required: true },
   utr: { type: String, default: "" },
+  proofFileId: { type: String, default: "" },
   upiId: { type: String, required: true },
   status: { type: String, default: "Pending" },
   source: { type: String, default: "bot" },
   verifiedAt: { type: Date, default: null },
   approvedBy: { type: String, default: "" },
+  rejectionReason: { type: String, default: "" },
   createdAt: { type: Date, default: Date.now }
 });
 const UPIPayment = mongoose.models.UPIPayment || mongoose.model("UPIPayment", upiPaymentSchema);
@@ -778,6 +780,7 @@ const addFundSchema = new mongoose.Schema({
   utr: { type: String, default: "" },
   status: { type: String, default: "Pending" },
   approvedBy: { type: String, default: "" },
+  rejectionReason: { type: String, default: "" },
   approvedAt: { type: Date, default: null },
   createdAt: { type: Date, default: Date.now }
 });
@@ -956,6 +959,7 @@ const DEFAULT_ADMIN_PANEL_LAYOUT = [
   { name: `🤖 Bot Status`, key: "adm_bot_status", row: 3, hidden: false, style: "" },
   { name: `🚫 Manage Ban Wallet`, key: "adm_manage_ban_wallet", row: 3, hidden: false, style: "" },
   { name: `💸 Withdraw Status`, key: "adm_wd_status", row: 4, hidden: false, style: "" },
+  { name: `💳 Deposit`, key: "adm_deposit", row: 4, hidden: false, style: "" },
   { name: `➕ Add Balance`, key: "adm_add_bal", row: 4, hidden: false, style: "" },
   { name: `➖ Remove Balance`, key: "adm_rem_bal", row: 5, hidden: false, style: "" },
   { name: `⚡ Manage Your Channels`, key: "adm_manage_channels", row: 5, hidden: false, style: "" },
@@ -4118,6 +4122,64 @@ async function saveCodes(text, type, ctx) {
   await ctx.reply(summary, { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: type === "amazon" ? "adm_amazon" : "adm_create_gift", style: "primary" }]] } }).catch(() => { });
 }
 
+async function renderDepositAdmin(ctx) {
+  var enabled = await getAddFundEnabled();
+  var upi = await getConfig("auto_upi_id", "");
+  var min = Number(await getConfig("auto_upi_min", 5)) || 5;
+  var max = Number(await getConfig("auto_upi_max", 200)) || 200;
+  var tax = Number(await getConfig("deposit_tax_percent", 0)) || 0;
+  var mode = await getConfig("deposit_notify_mode", "admins");
+  var channel = await getConfig("deposit_notify_channel", "");
+  var text = "<b>💳 Deposit Settings</b>\n\nStatus: " + (enabled ? "✅ Enabled" : "⛔ Disabled") + "\nUPI ID: <code>" + escapeHtml(upi || "Not set") + "</code>\nMinimum: " + RUPEE + min + "\nMaximum: " + RUPEE + max + "\nTax: " + tax + "% (deducted from credit)\nRouting: " + (mode === "channel" ? "Channel " + escapeHtml(channel || "not set") : "Admin DMs");
+  var kb = { inline_keyboard: [
+    [{ text: enabled ? "Disable deposits" : "Enable deposits", callback_data: "dep_toggle", style: enabled ? "danger" : "success" }],
+    [{ text: "Set UPI ID", callback_data: "dep_set_upi", style: "primary" }, { text: "Set minimum", callback_data: "dep_set_min", style: "primary" }],
+    [{ text: "Set maximum", callback_data: "dep_set_max", style: "primary" }, { text: "Set tax %", callback_data: "dep_set_tax", style: "primary" }],
+    [{ text: "Route: " + (mode === "channel" ? "Channel" : "Admin DMs"), callback_data: "dep_route_toggle", style: "primary" }],
+    [{ text: "Set routing channel", callback_data: "dep_set_channel", style: "primary" }],
+    [{ text: "Pending requests", callback_data: "dep_pending", style: "primary" }],
+    [{ text: "Back to Admin", callback_data: "admin", style: "primary" }]
+  ] };
+  if (ctx.callbackQuery) await ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: kb }).catch(() => { });
+  else await ctx.reply(text, { parse_mode: "HTML", reply_markup: kb });
+}
+bot.callbackQuery("adm_deposit", async (ctx) => { await ctx.answerCallbackQuery().catch(() => { }); if (!(await isAdmin(ctx.from.id))) return; await renderDepositAdmin(ctx); });
+bot.callbackQuery(/^dep_/, async (ctx) => {
+  await ctx.answerCallbackQuery().catch(() => { });
+  if (!(await isAdmin(ctx.from.id))) return;
+  var action = ctx.callbackQuery.data;
+  if (action === "dep_toggle") await setConfig("add_fund_enabled", !(await getAddFundEnabled()));
+  else if (action === "dep_route_toggle") await setConfig("deposit_notify_mode", (await getConfig("deposit_notify_mode", "admins")) === "channel" ? "admins" : "channel");
+  else if (action === "dep_set_upi") { userState[ctx.from.id] = "DEPOSIT_ADMIN_UPI"; return ctx.editMessageText("Send the UPI ID that receives deposits:", { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "adm_deposit" }]] } }).catch(() => { }); }
+  else if (action === "dep_set_min") { userState[ctx.from.id] = "DEPOSIT_ADMIN_MIN"; return ctx.editMessageText("Send the minimum deposit amount in INR:", { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "adm_deposit" }]] } }).catch(() => { }); }
+  else if (action === "dep_set_max") { userState[ctx.from.id] = "DEPOSIT_ADMIN_MAX"; return ctx.editMessageText("Send the maximum deposit amount in INR:", { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "adm_deposit" }]] } }).catch(() => { }); }
+  else if (action === "dep_set_tax") { userState[ctx.from.id] = "DEPOSIT_ADMIN_TAX"; return ctx.editMessageText("Send deposit tax percentage (0–100). It is deducted from the credited amount:", { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "adm_deposit" }]] } }).catch(() => { }); }
+  else if (action === "dep_set_channel") { userState[ctx.from.id] = "DEPOSIT_ADMIN_CHANNEL"; return ctx.editMessageText("Send the channel ID or @username. Add the bot as an administrator there.", { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "adm_deposit" }]] } }).catch(() => { }); }
+  else if (action === "dep_pending") {
+    var pending = await UPIPayment.find({ status: "Pending" }).sort({ createdAt: -1 }).limit(15).lean();
+    if (!pending.length) return ctx.editMessageText("No pending deposits.", { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "adm_deposit" }]] } }).catch(() => { });
+    var rows = pending.map(function(p) { return [{ text: p.userId + " · " + RUPEE + Number(p.amount).toFixed(2) + " · " + p.orderId, callback_data: "dep_pending_view_" + p.orderId }]; });
+    rows.push([{ text: "Back", callback_data: "adm_deposit" }]);
+    return ctx.editMessageText("<b>Pending deposits</b>", { parse_mode: "HTML", reply_markup: { inline_keyboard: rows } }).catch(() => { });
+  } else if (action.indexOf("dep_pending_view_") === 0) {
+    var id = action.slice("dep_pending_view_".length); var payment = await UPIPayment.findOne({ orderId: id }).lean();
+    if (!payment || payment.status !== "Pending") return ctx.answerCallbackQuery({ text: "Already processed", show_alert: true }).catch(() => { });
+    return ctx.editMessageText("<b>Deposit request</b>\nUser: <code>" + payment.userId + "</code>\nAmount: " + RUPEE + Number(payment.amount).toFixed(2) + "\nUTR: <code>" + escapeHtml(payment.utr) + "</code>\nRequest: <code>" + escapeHtml(id) + "</code>", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Approve", callback_data: "upi_app_" + id, style: "success" }, { text: "Reject", callback_data: "upi_rej_" + id, style: "danger" }], [{ text: "Reject + reason", callback_data: "upi_reason_" + id, style: "danger" }, { text: "Back", callback_data: "dep_pending" }]] } }).catch(() => { });
+  }
+  await renderDepositAdmin(ctx);
+});
+bot.callbackQuery(/^upi_reason_/, async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  var id = ctx.callbackQuery.data.slice("upi_reason_".length);
+  var p = await UPIPayment.findOne({ orderId: id, status: "Pending" }).lean();
+  if (!p) return ctx.answerCallbackQuery({ text: "Already processed", show_alert: true }).catch(() => { });
+  userState[ctx.from.id] = "DEPOSIT_REJECT_REASON_" + id;
+  global.depositReasonReview = global.depositReasonReview || {};
+  global.depositReasonReview[ctx.from.id] = { chatId: ctx.chat.id, messageId: ctx.callbackQuery.message.message_id, isPhoto: !!ctx.callbackQuery.message.photo, caption: ctx.callbackQuery.message.caption || "", text: ctx.callbackQuery.message.text || "" };
+  await ctx.answerCallbackQuery().catch(() => { });
+  await ctx.api.sendMessage(ctx.from.id, "Send the rejection reason for request " + id + ":").catch(() => { });
+});
+
 bot.callbackQuery("admin", async (ctx) => {
   ctx.answerCallbackQuery().catch(() => { });
   if (!(await isAdmin(ctx.from.id))) return;
@@ -4152,7 +4214,8 @@ async function sendAdminPanel(ctx, edit) {
     "\uD83D\uDC65 <b>Users:</b> " + userCount + " | \uD83D\uDC51 <b>Admins:</b> " + activeAdmins + "\n\n" +
     "\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501";
   var freshConfig = await Config.findOne({ key: "admin_panel_layout" }).lean();
-  var layout = (freshConfig && freshConfig.value) ? freshConfig.value : DEFAULT_ADMIN_PANEL_LAYOUT;
+  var layout = (freshConfig && freshConfig.value) ? freshConfig.value.slice() : DEFAULT_ADMIN_PANEL_LAYOUT.slice();
+  if (!layout.some(function(b) { return b.key === "adm_deposit"; })) layout.push({ name: "💳 Deposit", key: "adm_deposit", row: 4, hidden: false, style: "" });
   configCache.data["admin_panel_layout"] = layout;
   var visibleLayout = layout.filter(function(b) { return !b.hidden; });
   var rawButtons = [];
@@ -5078,7 +5141,7 @@ async function sendBalancePage(ctx, edit, animate) {
     var xpDisplay = (Number(user.xp) || 0).toFixed(1);
     var msg = welcomeText + "\n\n🔵 " + toSmallCaps("Wallet ID") + " ➝ <code>" + userId + "</code>\n🧾 " + toSmallCaps("Balance") + " ➝ <code>" + balanceDisplay + "</code>\n⚡ " + toSmallCaps("Level") + " ➝ <code>" + xpDisplay + " XP</code>\n\n<blockquote>" + footerText + "</blockquote>";
     var inlineStyles = await getConfig("inline_button_styles", {});
-    var depositEnabled = await getConfig("deposit_enabled", false);
+    var depositEnabled = await getAddFundEnabled();
     var kb = getWalletKeyboard(inlineStyles, depositEnabled);
     var shouldAnimate = animate && newBalance > 0 && startBalance !== newBalance;
     if (shouldAnimate) {
@@ -5313,12 +5376,16 @@ bot.callbackQuery("live_fund", async (ctx) => {
 
 bot.callbackQuery("user_deposit", async (ctx) => {
   ctx.answerCallbackQuery().catch(() => { });
-  var depositEnabled = await getConfig("deposit_enabled", false);
-  if (!depositEnabled) {
+  if (!(await getAddFundEnabled())) {
     var msg = await getConfig("deposit_message", "Deposit is currently unavailable. Please contact support.");
     return ctx.editMessageText("⚠️ <b>Deposit</b>\n\n" + msg, { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "back_to_balance", style: "primary" }]] } }).catch(() => { });
   }
-  return ctx.editMessageText("⚠️ <b>Deposit</b>\n\nDeposit service unavailable.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "back_to_balance", style: "primary" }]] } }).catch(() => { });
+  var min = Number(await getConfig("auto_upi_min", 5)) || 5;
+  var max = Number(await getConfig("auto_upi_max", 200)) || 200;
+  var upi = String(await getConfig("auto_upi_id", "") || "").trim();
+  if (!upi) return ctx.editMessageText("⚠️ Deposit is not configured yet. Please contact support.", { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "back_to_balance" }]] } }).catch(() => { });
+  userState[ctx.from.id] = "DEPOSIT_AMOUNT";
+  return ctx.editMessageText("<b>💳 Deposit</b>\n\nSend the amount you paid (" + RUPEE + min + "–" + RUPEE + max + ").\n\nPay to: <code>" + escapeHtml(upi) + "</code>\nThen send your UTR and payment screenshot.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "back_to_balance", style: "primary" }]] } }).catch(() => { });
 });
 
 bot.callbackQuery(/^wd_gw_/, async (ctx) => {
@@ -5990,6 +6057,23 @@ bot.on("message:text", async (ctx, next) => {
       return;
     }
     if (state) {
+      if (state === "DEPOSIT_AMOUNT") {
+        var amt = Number(text.replace(/[₹,\s]/g, ""));
+        var min = Number(await getConfig("auto_upi_min", 5)) || 5;
+        var max = Number(await getConfig("auto_upi_max", 200)) || 200;
+        if (!Number.isFinite(amt) || amt <= 0 || amt < min || amt > max) return ctx.reply("Enter a valid deposit from " + RUPEE + min + " to " + RUPEE + max + ".");
+        userState[userId] = "DEPOSIT_UTR_" + amt;
+        return ctx.reply("Send the UTR / transaction ID (8–40 letters or numbers):");
+      }
+      if (state.indexOf("DEPOSIT_UTR_") === 0) {
+        var amount = Number(state.slice("DEPOSIT_UTR_".length));
+        var utr = text.trim();
+        if (!/^[A-Za-z0-9]{8,40}$/.test(utr)) return ctx.reply("Invalid UTR. Send 8–40 letters or numbers.");
+        var used = await UPIPayment.findOne({ utr: utr, status: { $in: ["Pending", "Approved"] } }).lean();
+        if (used) return ctx.reply("This UTR has already been submitted. Please check it and send another.");
+        userState[userId] = "DEPOSIT_PROOF_" + amount + "_" + utr;
+        return ctx.reply("Now send a clear screenshot/photo of the payment as proof.");
+      }
       if (state.indexOf("TASK_REFER_") === 0) {
         var referTaskIdText = state.replace("TASK_REFER_", "");
         delete userState[userId];
@@ -6321,6 +6405,41 @@ async function handleAdminTextInput(ctx, text, userId, state) {
     if (state === "AUTO_BANK_ADD" || state.indexOf("AUTO_BANK_PAYOUT_") === 0) {
       var handledAB = await handleAutoBankInput(ctx, text, userId, state);
       if (handledAB) return true;
+    }
+    if (state === "DEPOSIT_ADMIN_UPI") {
+      var newUpi = text.trim();
+      if (!/^[A-Za-z0-9._-]{2,100}@[A-Za-z0-9.-]{2,50}$/.test(newUpi)) { await ctx.reply("Invalid UPI ID. Example: name@bank"); return true; }
+      await setConfig("auto_upi_id", newUpi); delete userState[userId]; await renderDepositAdmin(ctx); return true;
+    }
+    if (["DEPOSIT_ADMIN_MIN", "DEPOSIT_ADMIN_MAX", "DEPOSIT_ADMIN_TAX"].indexOf(state) >= 0) {
+      var value = Number(text.trim());
+      if (!Number.isFinite(value) || value < 0 || (["DEPOSIT_ADMIN_MIN", "DEPOSIT_ADMIN_MAX"].indexOf(state) >= 0 && value <= 0) || (state === "DEPOSIT_ADMIN_TAX" && value > 100)) { await ctx.reply("Enter a valid positive amount or a tax from 0 to 100%."); return true; }
+      if (state === "DEPOSIT_ADMIN_MIN") { var currentMax = Number(await getConfig("auto_upi_max", 200)) || 200; if (value > currentMax) { await ctx.reply("Minimum cannot exceed maximum " + currentMax + "."); return true; } await setConfig("auto_upi_min", value); }
+      if (state === "DEPOSIT_ADMIN_MAX") { var currentMin = Number(await getConfig("auto_upi_min", 5)) || 5; if (value < currentMin) { await ctx.reply("Maximum cannot be below minimum " + currentMin + "."); return true; } await setConfig("auto_upi_max", value); }
+      if (state === "DEPOSIT_ADMIN_TAX") await setConfig("deposit_tax_percent", value);
+      delete userState[userId]; await renderDepositAdmin(ctx); return true;
+    }
+    if (state === "DEPOSIT_ADMIN_CHANNEL") {
+      var target = text.trim();
+      try { await ctx.api.getChat(target); } catch (_) { await ctx.reply("Could not access that chat. Check the channel ID/username and add the bot."); return true; }
+      await setConfig("deposit_notify_channel", target); delete userState[userId]; await renderDepositAdmin(ctx); return true;
+    }
+    if (state.indexOf("DEPOSIT_REJECT_REASON_") === 0) {
+      var order = state.slice("DEPOSIT_REJECT_REASON_".length); var reason = text.trim().slice(0, 500);
+      if (!reason) { await ctx.reply("Please send a rejection reason."); return true; }
+      var rejected = await UPIPayment.findOneAndUpdate({ orderId: order, status: "Pending" }, { $set: { status: "Rejected", approvedBy: (ctx.from.first_name || "Admin") + " (" + userId + ")", rejectionReason: reason } }, { new: true });
+      delete userState[userId];
+      var review = global.depositReasonReview && global.depositReasonReview[userId]; if (global.depositReasonReview) delete global.depositReasonReview[userId];
+      if (!rejected) { await ctx.reply("This deposit has already been processed."); return true; }
+      await AddFund.updateOne({ requestId: order, status: "Pending" }, { $set: { status: "Rejected", approvedBy: rejected.approvedBy, rejectionReason: reason, approvedAt: new Date() } });
+      await logAdminAction(userId, ctx.from.first_name || "Admin", "Deposit Rejected With Reason", order, rejected.amount, rejected.userId);
+      await ctx.api.sendMessage(rejected.userId, "❌ <b>Deposit rejected</b>\n\nRequest: <code>" + escapeHtml(order) + "</code>\nReason: " + escapeHtml(reason), { parse_mode: "HTML" }).catch(() => { });
+      if (review) {
+        var ending = "\n\n❌ REJECTED — " + escapeHtml(reason);
+        if (review.isPhoto) await ctx.api.editMessageCaption(review.chatId, review.messageId, (review.caption || "") + ending, { parse_mode: "HTML", reply_markup: { inline_keyboard: [] } }).catch(() => { });
+        else await ctx.api.editMessageText(review.chatId, review.messageId, (review.text || "") + ending, { parse_mode: "HTML", reply_markup: { inline_keyboard: [] } }).catch(() => { });
+      }
+      await ctx.reply("Deposit rejected and user notified."); return true;
     }
     var adminOnlyPrefixes = ["BROADCAST_WAIT_MSG", "BROADCAST_ADD_BUTTONS", "BROADCAST_TO_CHANNELS", "WAITING_ADMIN_ADD", "WAITING_NEW_OWNER", "WAITING_TAX_PERCENT", "QP_SET_TAX", "BAN_USER_WAIT", "UNBAN_USER_WAIT", "BAN_WALLET_WAIT", "WAITING_FOR_ADD_BAL", "WAITING_FOR_REM_BAL", "WAITING_FOR_TRACKER_ID", "WAITING_FOR_USER_MESSAGE", "TASK_FIELD_NAME", "TASK_FIELD_REWARD", "TASK_FIELD_LINK", "TASK_FIELD_DESC", "TASK_FIELD_CUSTOM_TIME", "AUTO_REFER_DRAFT_TARGET", "AUTO_REFER_DRAFT_KEYWORDS", "AUTO_REFER_DRAFT_API_URL", "AUTO_REFER_DRAFT_API_TOKEN", "AUTO_REFER_SET_TARGET_", "AUTO_REFER_SET_KEYWORDS_", "AUTO_REFER_SET_API_URL_", "AUTO_REFER_SET_API_TOKEN_",  "TASK_EDIT_DESC_", "TASK_EDIT_TITLE_", "TASK_EDIT_REWARD_", "TASK_EDIT_LINK_", "TASK_EDIT_CHANNEL_", "WAITING_TASK_ALERT_CHANNEL", "TASK_SEARCH", "WAITING_REDEEM_CODES", "WAITING_AMAZON_CODES", "LIVEFUND_WAIT_AMOUNT", "CH_EDIT_LINK_", "SL_EDIT_", "EDIT_WELCOME_TEXT", "EDIT_FOOTER_TEXT", "EDIT_START_TITLE", "EDIT_START_LINK_PREFIX", "EDIT_START_LINK_CLICKABLE", "EDIT_START_URL", "SUPPORT_SET", "GW_WAIT_NAME_V2", "GW_WAIT_URL_V2_", "GW_EDIT_URL_", "GW_MIN_", "GW_MAX_", "GW_PAYOUT_", "ADD_CHANNEL_WAIT", "SET_PAYOUT_CHANNEL", "ADD_SOCIAL_LINK", "ADMWD_MIN_", "ADMWD_MAX_", "UADD_WAIT_", "UREM_WAIT_", "UMSG_WAIT_", "UNKNOWN_CMD_EDIT_TEXT", "KBC_EDIT_NAME_", "APC_EDIT_NAME_", "QP_WHITELIST_ADD", "QP_WHITELIST_REMOVE", "AUTO_UPI_SIMPLE_NAME", "AUTO_UPI_SIMPLE_URL_", "AUTO_UPI_ADVANCED_INPUT", "AUTO_UPI_EDIT_NAME_", "AUTO_UPI_EDIT_URL_", "AUTO_UPI_MIN_", "AUTO_UPI_MAX_", "AUTO_UPI_PAYOUT_"];
     var isAdminOnly = adminOnlyPrefixes.some(function(p) { return state === p || (p.slice(-1) === "_" && state.indexOf(p) === 0); });
@@ -6918,6 +7037,38 @@ async function handleAdminTextInput(ctx, text, userId, state) {
 bot.on("message:photo", async (ctx, next) => {
   var userId = ctx.from.id;
   var state = userState[userId];
+  if (state && state.indexOf("DEPOSIT_PROOF_") === 0) {
+    if (!(await getAddFundEnabled())) { delete userState[userId]; return ctx.reply("Deposits are currently disabled."); }
+    var proofParts = state.slice("DEPOSIT_PROOF_".length).split("_");
+    var amount = Number(proofParts.shift()); var utr = proofParts.join("_");
+    if (!Number.isFinite(amount) || !utr) { delete userState[userId]; return ctx.reply("Deposit session expired. Start again from Balance."); }
+    var duplicate = await UPIPayment.findOne({ utr: utr, status: { $in: ["Pending", "Approved"] } }).lean();
+    if (duplicate) { delete userState[userId]; return ctx.reply("This UTR has already been submitted."); }
+    var orderId = "DEP" + Date.now().toString(36).toUpperCase() + Math.floor(Math.random() * 1000);
+    var photoId = ctx.message.photo[ctx.message.photo.length - 1].file_id;
+    var user = await User.findOne({ userId: userId }).lean();
+    var upiId = String(await getConfig("auto_upi_id", "") || "");
+    await UPIPayment.create({ orderId: orderId, userId: userId, amount: amount, utr: utr, upiId: upiId, status: "Pending", source: "bot", proofFileId: photoId });
+    await AddFund.create({ requestId: orderId, orderId: orderId, userId: userId, userName: (user && user.firstName) || ctx.from.first_name || "User", amount: amount, method: "UPI", proofFileId: photoId, utr: utr, status: "Pending" });
+    delete userState[userId];
+    await ctx.reply("✅ Deposit request submitted for admin approval.\nRequest: <code>" + orderId + "</code>", { parse_mode: "HTML" });
+    var tax = Math.max(0, Number(await getConfig("deposit_tax_percent", 0)) || 0);
+    var credit = Math.round(amount * (1 - tax / 100) * 100) / 100;
+    var caption = "💳 <b>Deposit approval required</b>\n\n<b>User:</b> " + escapeHtml((user && user.firstName) || ctx.from.first_name || "User") + "\n<b>ID:</b> <code>" + userId + "</code>\n<b>Paid:</b> " + RUPEE + amount.toFixed(2) + "\n<b>Tax:</b> " + tax + "%\n<b>Credit on approval:</b> " + RUPEE + credit.toFixed(2) + "\n<b>UTR:</b> <code>" + escapeHtml(utr) + "</code>\n<b>Request:</b> <code>" + orderId + "</code>";
+    var actions = { inline_keyboard: [[{ text: "✅ Approve", callback_data: "upi_app_" + orderId, style: "success" }, { text: "❌ Reject", callback_data: "upi_rej_" + orderId, style: "danger" }, { text: "Reject + reason", callback_data: "upi_reason_" + orderId, style: "danger" }]] };
+    var notified = false; var mode = await getConfig("deposit_notify_mode", "admins");
+    if (mode === "channel") {
+      var channel = await getConfig("deposit_notify_channel", "");
+      if (channel) notified = !!(await ctx.api.sendPhoto(channel, photoId, { caption: caption, parse_mode: "HTML", reply_markup: actions }).catch(() => null));
+    }
+    if (!notified) {
+      var ids = new Set([Number(await getConfig("owner_id", MAIN_OWNER_ID)), Number(MAIN_OWNER_ID)]);
+      var activeAdmins = await BotAdmin.find({ isActive: true }).select("userId").lean();
+      activeAdmins.forEach(function(a) { ids.add(Number(a.userId)); });
+      for (var adminId of ids) if (Number.isFinite(adminId) && adminId > 0) await ctx.api.sendPhoto(adminId, photoId, { caption: caption, parse_mode: "HTML", reply_markup: actions }).catch(() => { });
+    }
+    return;
+  }
   if (state && state.indexOf("WAITING_TASK_PHOTO_") === 0) {
     var taskId = state.replace("WAITING_TASK_PHOTO_", "");
     var task = await Task.findOne({ taskId: taskId });
@@ -7279,34 +7430,35 @@ bot.callbackQuery(/^task_rej_/, async (ctx) => {
 
 bot.callbackQuery(/^upi_app_/, async (ctx) => {
   if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
-  var orderId = ctx.callbackQuery.data.replace("upi_app_", "");
-  var payment = await UPIPayment.findOne({ orderId: orderId });
-  if (!payment || payment.status === "Approved") return ctx.answerCallbackQuery({ text: "Already processed", show_alert: true }).catch(() => { });
-  payment.status = "Approved";
-  payment.verifiedAt = new Date();
-  payment.approvedBy = ctx.from.first_name || "Admin";
-  await payment.save();
-  await AddFund.updateOne({ requestId: orderId }, { status: "Approved", approvedBy: payment.approvedBy, approvedAt: new Date() }).catch(() => { });
-  var user = await getUser(payment.userId);
-  user.balance += payment.amount;
-  await user.save();
-  await logBalanceHistory(payment.userId, "UPI Deposit", payment.amount);
-  await ctx.answerCallbackQuery({ text: "✅ Approved!" }).catch(() => { });
-  try { await bot.api.sendMessage(payment.userId, "✅ Deposit Approved!\n\n💰 " + RUPEE + payment.amount.toFixed(2) + "\n🔐 UTR: <code>" + payment.utr + "</code>", { parse_mode: "HTML" }).catch(() => { }); } catch (e) { }
-  await ctx.editMessageText("✅ <b>Approved</b> — " + RUPEE + payment.amount, { parse_mode: "HTML" }).catch(() => { });
+  var id = ctx.callbackQuery.data.replace("upi_app_", "");
+  var paired = await AddFund.findOne({ requestId: id }).lean();
+  if (paired && paired.status !== "Pending") return ctx.answerCallbackQuery({ text: "Already processed", show_alert: true }).catch(() => { });
+  var payment = await UPIPayment.findOneAndUpdate({ orderId: id, status: "Pending" }, { $set: { status: "Approved", verifiedAt: new Date(), approvedBy: (ctx.from.first_name || "Admin") + " (" + ctx.from.id + ")" } }, { new: true });
+  if (!payment) return ctx.answerCallbackQuery({ text: "Already processed", show_alert: true }).catch(() => { });
+  await AddFund.updateOne({ requestId: id, status: "Pending" }, { $set: { status: "Approved", approvedBy: payment.approvedBy, approvedAt: new Date() } }).catch(() => { });
+  var tax = Math.max(0, Number(await getConfig("deposit_tax_percent", 0)) || 0);
+  var credit = Math.round(payment.amount * (1 - tax / 100) * 100) / 100;
+  var user = await User.findOneAndUpdate({ userId: payment.userId }, { $inc: { balance: credit } }, { new: true });
+  if (!user) { await UPIPayment.updateOne({ orderId: id, status: "Approved" }, { $set: { status: "Pending" } }); return ctx.answerCallbackQuery({ text: "User not found; approval rolled back", show_alert: true }).catch(() => { }); }
+  await logBalanceHistory(payment.userId, "UPI Deposit Approved (" + id + ")", credit);
+  await logAdminAction(ctx.from.id, ctx.from.first_name || "Admin", "Deposit Approved", id, credit, payment.userId);
+  await ctx.answerCallbackQuery({ text: "✅ Approved" }).catch(() => { });
+  await ctx.api.sendMessage(payment.userId, "✅ <b>Deposit approved</b>\n\nPaid: " + RUPEE + payment.amount.toFixed(2) + "\nTax: " + tax + "%\nCredited: " + RUPEE + credit.toFixed(2) + "\nNew balance: " + RUPEE + Number(user.balance).toFixed(2) + "\nUTR: <code>" + escapeHtml(payment.utr) + "</code>", { parse_mode: "HTML" }).catch(() => { });
+  await ctx.editMessageCaption((ctx.callbackQuery.message.caption || "") + "\n\n✅ APPROVED", { parse_mode: "HTML", reply_markup: { inline_keyboard: [] } }).catch(async () => { await ctx.editMessageText("✅ <b>Approved</b> — " + RUPEE + credit.toFixed(2), { parse_mode: "HTML", reply_markup: { inline_keyboard: [] } }).catch(() => { }); });
 });
 
 bot.callbackQuery(/^upi_rej_/, async (ctx) => {
   if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
-  var orderId = ctx.callbackQuery.data.replace("upi_rej_", "");
-  var payment = await UPIPayment.findOne({ orderId: orderId });
-  if (!payment || payment.status === "Rejected") return ctx.answerCallbackQuery({ text: "Already processed", show_alert: true }).catch(() => { });
-  payment.status = "Rejected";
-  payment.approvedBy = ctx.from.first_name || "Admin";
-  await payment.save();
-  await ctx.answerCallbackQuery({ text: "❌ Rejected!" }).catch(() => { });
-  try { await bot.api.sendMessage(payment.userId, "❌ Deposit Rejected\n\n💰 " + RUPEE + payment.amount.toFixed(2) + "\n🔐 UTR: <code>" + payment.utr + "</code>", { parse_mode: "HTML" }).catch(() => { }); } catch (e) { }
-  await ctx.editMessageText("❌ <b>Rejected</b> — " + RUPEE + payment.amount, { parse_mode: "HTML" }).catch(() => { });
+  var id = ctx.callbackQuery.data.replace("upi_rej_", "");
+  var paired = await AddFund.findOne({ requestId: id }).lean();
+  if (paired && paired.status !== "Pending") return ctx.answerCallbackQuery({ text: "Already processed", show_alert: true }).catch(() => { });
+  var payment = await UPIPayment.findOneAndUpdate({ orderId: id, status: "Pending" }, { $set: { status: "Rejected", approvedBy: (ctx.from.first_name || "Admin") + " (" + ctx.from.id + ")" } }, { new: true });
+  if (!payment) return ctx.answerCallbackQuery({ text: "Already processed", show_alert: true }).catch(() => { });
+  await AddFund.updateOne({ requestId: id, status: "Pending" }, { $set: { status: "Rejected", approvedBy: payment.approvedBy, approvedAt: new Date() } }).catch(() => { });
+  await logAdminAction(ctx.from.id, ctx.from.first_name || "Admin", "Deposit Rejected", id, payment.amount, payment.userId);
+  await ctx.answerCallbackQuery({ text: "❌ Rejected" }).catch(() => { });
+  await ctx.api.sendMessage(payment.userId, "❌ <b>Deposit rejected</b>\n\nAmount: " + RUPEE + payment.amount.toFixed(2) + "\nUTR: <code>" + escapeHtml(payment.utr) + "</code>\nNo balance was credited.", { parse_mode: "HTML" }).catch(() => { });
+  await ctx.editMessageCaption((ctx.callbackQuery.message.caption || "") + "\n\n❌ REJECTED", { parse_mode: "HTML", reply_markup: { inline_keyboard: [] } }).catch(async () => { await ctx.editMessageText("❌ <b>Rejected</b> — " + RUPEE + payment.amount.toFixed(2), { parse_mode: "HTML", reply_markup: { inline_keyboard: [] } }).catch(() => { }); });
 });
 
 app.get("/receipt/:id", async (req, res) => {
@@ -8638,13 +8790,15 @@ app.post("/miniapp/api/upi/verify", async (req, res) => {
     var payoutChannel = await getConfig("payout_channel", null);
     var notifyTarget = (payoutChannel && payoutChannel !== "Not Set") ? payoutChannel : (await getConfig("owner_id", MAIN_OWNER_ID));
     if (autoVerify) {
+      var taxPercent = Math.max(0, Number(await getConfig("deposit_tax_percent", 0)) || 0);
+      var creditAmount = Math.round(amt * (1 - taxPercent / 100) * 100) / 100;
       var creditedUser = await getUser(uid);
-      creditedUser.balance = (creditedUser.balance || 0) + amt;
+      creditedUser.balance = (creditedUser.balance || 0) + creditAmount;
       await creditedUser.save();
-      await logBalanceHistory(uid, "UPI Deposit (UTR: " + cleanUtr + ") (MiniApp)", amt);
+      await logBalanceHistory(uid, "UPI Deposit (UTR: " + cleanUtr + ") (MiniApp)", creditAmount);
       try {
-        await bot.api.sendMessage(notifyTarget, "💰 <b>New UPI Deposit (MiniApp)</b>\n\n<b>User:</b> " + escapeHtml((user && user.firstName) || "User") + "\n<b>ID:</b> <code>" + uid + "</code>\n<b>Amount:</b> " + RUPEE + amt.toFixed(2) + "\n<b>UTR:</b> <code>" + escapeHtml(cleanUtr) + "</code>\n<b>Status:</b> Auto-Approved\n<b>Date:</b> " + formatDateTime(now), { parse_mode: "HTML" }).catch(() => { });
-        await bot.api.sendMessage(uid, "✅ <b>Deposit Auto-Approved!</b>\n\n💰 Added: " + RUPEE + amt.toFixed(2) + "\n🔐 UTR: <code>" + escapeHtml(cleanUtr) + "</code>", { parse_mode: "HTML" }).catch(() => { });
+        await bot.api.sendMessage(notifyTarget, "💰 <b>New UPI Deposit (MiniApp)</b>\n\n<b>User:</b> " + escapeHtml((user && user.firstName) || "User") + "\n<b>ID:</b> <code>" + uid + "</code>\n<b>Paid:</b> " + RUPEE + amt.toFixed(2) + "\n<b>Tax:</b> " + taxPercent + "%\n<b>Credited:</b> " + RUPEE + creditAmount.toFixed(2) + "\n<b>UTR:</b> <code>" + escapeHtml(cleanUtr) + "</code>\n<b>Status:</b> Auto-Approved\n<b>Date:</b> " + formatDateTime(now), { parse_mode: "HTML" }).catch(() => { });
+        await bot.api.sendMessage(uid, "✅ <b>Deposit Auto-Approved!</b>\n\n💰 Added: " + RUPEE + creditAmount.toFixed(2) + "\n🔐 UTR: <code>" + escapeHtml(cleanUtr) + "</code>", { parse_mode: "HTML" }).catch(() => { });
       } catch (e) { }
       return res.json({ success: true, message: "Deposit approved", newBalance: creditedUser.balance, orderId: orderId, status: "Approved" });
     }
@@ -8788,20 +8942,20 @@ app.post("/miniapp/api/admin/approve-af/:id", async (req, res) => {
     var found = await findAddFundById(req.params.id);
     var af = found.af, upi = found.upi;
     if (!af && !upi) return res.json({ success: false, error: "Request not found" });
-    if ((af && af.status === "Approved") || (upi && upi.status === "Approved")) return res.json({ success: false, error: "Already processed" });
-    if ((af && af.status === "Rejected") || (upi && upi.status === "Rejected")) return res.json({ success: false, error: "Already processed" });
-    var amount = af ? af.amount : upi.amount;
-    var targetUserId = af ? af.userId : upi.userId;
-    var now = new Date();
-    var approvedTag = "MiniApp Admin (" + adminId + ")";
-    if (upi) { upi.status = "Approved"; upi.verifiedAt = now; upi.approvedBy = approvedTag; await upi.save(); }
-    if (af) { af.status = "Approved"; af.approvedBy = approvedTag; af.approvedAt = now; await af.save(); }
-    var user = await getUser(targetUserId);
-    user.balance = (user.balance || 0) + amount;
-    await user.save();
-    await logBalanceHistory(targetUserId, "Add Fund Approved (#" + req.params.id + ")", amount);
-    await logAdminAction(adminId, "MiniApp Admin", "Add Fund Approved", String(req.params.id), amount, targetUserId);
-    try { await bot.api.sendMessage(targetUserId, "✅ <b>Add Fund Approved!</b>\n\n💰 " + RUPEE + amount.toFixed(2) + " added\n💵 New Balance: " + RUPEE + user.balance.toFixed(2), { parse_mode: "HTML" }).catch(() => { }); } catch (e) { }
+    if (af && af.status !== "Pending") return res.json({ success: false, error: "Already processed" });
+    var now = new Date(); var tag = "MiniApp Admin (" + adminId + ")"; var claim;
+    if (upi) claim = await UPIPayment.findOneAndUpdate({ orderId: req.params.id, status: "Pending" }, { $set: { status: "Approved", verifiedAt: now, approvedBy: tag } }, { new: true });
+    else claim = await AddFund.findOneAndUpdate({ requestId: req.params.id, status: "Pending" }, { $set: { status: "Approved", approvedBy: tag, approvedAt: now } }, { new: true });
+    if (!claim) return res.json({ success: false, error: "Already processed" });
+    var amount = Number(af ? af.amount : upi.amount); var uid = af ? af.userId : upi.userId;
+    if (af && upi) await AddFund.updateOne({ requestId: req.params.id, status: "Pending" }, { $set: { status: "Approved", approvedBy: tag, approvedAt: now } });
+    var tax = upi ? Math.max(0, Number(await getConfig("deposit_tax_percent", 0)) || 0) : 0;
+    var credit = Math.round(amount * (1 - tax / 100) * 100) / 100;
+    var user = await User.findOneAndUpdate({ userId: uid }, { $inc: { balance: credit } }, { new: true });
+    if (!user) return res.json({ success: false, error: "User missing; request marked processed" });
+    await logBalanceHistory(uid, "Add Fund Approved (#" + req.params.id + ")", credit);
+    await logAdminAction(adminId, "MiniApp Admin", "Add Fund Approved", String(req.params.id), credit, uid);
+    await bot.api.sendMessage(uid, "✅ <b>Add Fund Approved!</b>\n\n💰 " + RUPEE + credit.toFixed(2) + " added\n💵 New Balance: " + RUPEE + Number(user.balance).toFixed(2), { parse_mode: "HTML" }).catch(() => { });
     res.json({ success: true, newBalance: user.balance });
   } catch (e) { res.json({ success: false, error: e.message }); }
 });
@@ -8810,18 +8964,17 @@ app.post("/miniapp/api/admin/reject-af/:id", async (req, res) => {
   try {
     var adminId = await requireMiniAppAdmin(req, res);
     if (!adminId) return;
-    var found2 = await findAddFundById(req.params.id);
-    var af2 = found2.af, upi2 = found2.upi;
-    if (!af2 && !upi2) return res.json({ success: false, error: "Request not found" });
-    if ((af2 && af2.status !== "Pending") || (upi2 && upi2.status !== "Pending" && upi2.status !== "Approved")) return res.json({ success: false, error: "Already processed" });
-    if (upi2 && upi2.status === "Approved") return res.json({ success: false, error: "Already approved in bot" });
-    var amount2 = af2 ? af2.amount : upi2.amount;
-    var targetUserId2 = af2 ? af2.userId : upi2.userId;
-    var approvedTag2 = "MiniApp Admin (" + adminId + ")";
-    if (upi2) { upi2.status = "Rejected"; upi2.approvedBy = approvedTag2; await upi2.save(); }
-    if (af2) { af2.status = "Rejected"; af2.approvedBy = approvedTag2; af2.approvedAt = new Date(); await af2.save(); }
-    await logAdminAction(adminId, "MiniApp Admin", "Add Fund Rejected", String(req.params.id), amount2, targetUserId2);
-    try { await bot.api.sendMessage(targetUserId2, "❌ <b>Add Fund Rejected</b>\n\n💰 " + RUPEE + amount2.toFixed(2), { parse_mode: "HTML" }).catch(() => { }); } catch (e) { }
+    var found = await findAddFundById(req.params.id); var af = found.af, upi = found.upi;
+    if (!af && !upi) return res.json({ success: false, error: "Request not found" });
+    if (af && af.status !== "Pending") return res.json({ success: false, error: "Already processed" });
+    var tag = "MiniApp Admin (" + adminId + ")"; var claim;
+    if (upi) claim = await UPIPayment.findOneAndUpdate({ orderId: req.params.id, status: "Pending" }, { $set: { status: "Rejected", approvedBy: tag } }, { new: true });
+    else claim = await AddFund.findOneAndUpdate({ requestId: req.params.id, status: "Pending" }, { $set: { status: "Rejected", approvedBy: tag, approvedAt: new Date() } }, { new: true });
+    if (!claim) return res.json({ success: false, error: "Already processed" });
+    var amount = Number(af ? af.amount : upi.amount); var uid = af ? af.userId : upi.userId;
+    if (af && upi) await AddFund.updateOne({ requestId: req.params.id, status: "Pending" }, { $set: { status: "Rejected", approvedBy: tag, approvedAt: new Date() } });
+    await logAdminAction(adminId, "MiniApp Admin", "Add Fund Rejected", String(req.params.id), amount, uid);
+    await bot.api.sendMessage(uid, "❌ <b>Add Fund Rejected</b>\n\n💰 " + RUPEE + amount.toFixed(2), { parse_mode: "HTML" }).catch(() => { });
     res.json({ success: true });
   } catch (e) { res.json({ success: false, error: e.message }); }
 });
