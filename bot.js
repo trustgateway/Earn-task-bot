@@ -46,6 +46,8 @@ const bot = new Bot(BOT_TOKEN);
 bot.use(async (ctx, next) => {
   var telegramId = ctx.from && Number(ctx.from.id);
   if (!telegramId) return next();
+  if ((ctx.callbackQuery && isCancelOrBackCallback(ctx)) ||
+      (ctx.message && typeof ctx.message.text === "string" && /^(?:❌\s*)?cancel(?:\s*❌)?$/i.test(ctx.message.text.trim()))) return next();
   var botStatus = await getConfig("bot_status", "active");
   if (botStatus !== "maintenance" && botStatus !== "disabled") return next();
   if (await isAdmin(telegramId)) return next();
@@ -71,6 +73,32 @@ bot.use(async (ctx, next) => {
 });
 
 const userState = {};
+
+function isCancelOrBackCallback(ctx) {
+  if (!ctx || !ctx.callbackQuery) return false;
+  var data = String(ctx.callbackQuery.data || "");
+  if (/(?:^|_)(?:cancel|no)$/i.test(data)) return true;
+  var message = ctx.callbackQuery.message;
+  var rows = message && message.reply_markup && message.reply_markup.inline_keyboard;
+  if (!Array.isArray(rows)) return false;
+  for (var i = 0; i < rows.length; i++) {
+    for (var j = 0; j < rows[i].length; j++) {
+      var button = rows[i][j];
+      if (button && String(button.callback_data || "") === data && /^(?:❌\s*)?(?:cancel|back(?:\s+to\b.*)?|close)(?:\s*❌)?$/i.test(String(button.text || "").trim())) return true;
+    }
+  }
+  return false;
+}
+
+// Clear stale input state whenever an inline Cancel/Back/No action is pressed.
+bot.use(async (ctx, next) => {
+  if (ctx.callbackQuery && ctx.from && isCancelOrBackCallback(ctx)) {
+    delete userState[ctx.from.id];
+    if (global.quickPayCache) delete global.quickPayCache[ctx.from.id];
+  }
+  return next();
+});
+
 const CURRENT_LAYOUT_VERSION = "v3.0.0";
 
 function toSmallCaps(text) {
@@ -870,6 +898,8 @@ const withdrawSettingsSchema = new mongoose.Schema({
   maxAmount: { type: Number, default: 0 },
   taxPercent: { type: Number, default: 0 },
   taxSlabs: { type: Array, default: [] },
+  dailyWithdrawalLimit: { type: Number, default: 0 },
+  withdrawalCooldownMinutes: { type: Number, default: 0 },
   updatedAt: { type: Date, default: Date.now }
 });
 const WithdrawSettings = mongoose.models.WithdrawSettings || mongoose.model("WithdrawSettings", withdrawSettingsSchema);
@@ -1405,6 +1435,163 @@ async function processAutoBankPayout(opts) {
   } catch (e) { return { status: 'error', message: e.message }; }
 }
 
+function encodeWithdrawalPolicyKey(policyKey) {
+  return Buffer.from(String(policyKey || ""), "utf8").toString("base64url");
+}
+
+function decodeWithdrawalPolicyKey(token) {
+  try { return Buffer.from(String(token || ""), "base64url").toString("utf8"); }
+  catch (e) { return ""; }
+}
+
+function getIstDayBounds(date) {
+  var parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit"
+  }).formatToParts(date || new Date());
+  var values = {};
+  parts.forEach(function(part) { values[part.type] = part.value; });
+  var start = new Date(Date.UTC(Number(values.year), Number(values.month) - 1, Number(values.day)) - (330 * 60 * 1000));
+  return { start: start, end: new Date(start.getTime() + 24 * 60 * 60 * 1000) };
+}
+
+function formatWithdrawalWait(minutes) {
+  minutes = Math.max(1, Math.ceil(minutes));
+  var days = Math.floor(minutes / 1440);
+  var hours = Math.floor((minutes % 1440) / 60);
+  var mins = minutes % 60;
+  var pieces = [];
+  if (days) pieces.push(days + "d");
+  if (hours) pieces.push(hours + "h");
+  if (mins || pieces.length === 0) pieces.push(mins + "m");
+  return pieces.join(" ");
+}
+
+async function checkWithdrawalPolicy(userId, policyKey, recordMethod, displayMethod, now) {
+  now = now || new Date();
+  var settings = await WithdrawSettings.findOne({ method: policyKey }).lean();
+  var dailyLimit = Math.floor(Number(settings && settings.dailyWithdrawalLimit) || 0);
+  var cooldownMinutes = Math.max(0, Number(settings && settings.withdrawalCooldownMinutes) || 0);
+  if (dailyLimit <= 0 && cooldownMinutes <= 0) return { allowed: true };
+  var query = { userId: Number(userId), method: String(recordMethod) };
+  if (dailyLimit > 0) {
+    var bounds = getIstDayBounds(now);
+    var todayCount = await Withdrawal.countDocuments(Object.assign({}, query, { createdAt: { $gte: bounds.start, $lt: bounds.end } }));
+    if (todayCount >= dailyLimit) {
+      return {
+        allowed: false,
+        message: "⛔ Daily " + displayMethod + " withdrawal limit reached (" + todayCount + "/" + dailyLimit + " used today). Try again after midnight IST."
+      };
+    }
+  }
+  if (cooldownMinutes > 0) {
+    var previous = await Withdrawal.findOne(query).sort({ createdAt: -1 }).select({ createdAt: 1 }).lean();
+    if (previous && previous.createdAt) {
+      var remainingMinutes = cooldownMinutes - ((now.getTime() - new Date(previous.createdAt).getTime()) / 60000);
+      if (remainingMinutes > 0) {
+        return {
+          allowed: false,
+          message: "⏳ Please wait " + formatWithdrawalWait(remainingMinutes) + " before your next " + displayMethod + " withdrawal."
+        };
+      }
+    }
+  }
+  return { allowed: true };
+}
+
+async function getWithdrawalPolicySettings(policyKey) {
+  var settings = await WithdrawSettings.findOne({ method: policyKey }).lean();
+  return settings || { method: policyKey, dailyWithdrawalLimit: 0, withdrawalCooldownMinutes: 0 };
+}
+
+function getWithdrawalPolicyBackTarget(policyKey) {
+  if (["upi", "bank", "amazon", "redeem"].indexOf(policyKey) >= 0) return { text: "Back to " + policyKey.toUpperCase(), callback_data: "admwd_edit_" + policyKey, style: "primary" };
+  if (policyKey.indexOf("gateway:") === 0) {
+    var gatewayName = policyKey.slice("gateway:".length);
+    return { text: "Back to Gateway", callback_data: "gw_edit_" + gatewayName, style: "primary" };
+  }
+  if (policyKey.indexOf("auto_upi:") === 0) return { text: "Back to Auto UPI", callback_data: "auto_upi_edit_" + policyKey.slice("auto_upi:".length), style: "primary" };
+  if (policyKey.indexOf("auto_bank:") === 0) return { text: "Back to Auto Bank", callback_data: "auto_bank_view_" + policyKey.slice("auto_bank:".length), style: "primary" };
+  return { text: "Back to Manage Withdraw", callback_data: "adm_manage_withdraw", style: "primary" };
+}
+
+async function getWithdrawalPolicySummary(policyKey) {
+  var settings = await getWithdrawalPolicySettings(policyKey);
+  var daily = Math.floor(Number(settings.dailyWithdrawalLimit) || 0);
+  var gapHours = (Number(settings.withdrawalCooldownMinutes) || 0) / 60;
+  return "Daily withdrawals: " + (daily > 0 ? daily + " per user (ON)" : "OFF") +
+    "\nMinimum gap: " + (gapHours > 0 ? Number(gapHours.toFixed(2)) + " hour(s) (ON)" : "OFF");
+}
+
+function getWithdrawalPolicyButtons(policyKey, settings) {
+  var token = encodeWithdrawalPolicyKey(policyKey);
+  var daily = Math.floor(Number(settings && settings.dailyWithdrawalLimit) || 0);
+  var gap = Number(settings && settings.withdrawalCooldownMinutes) || 0;
+  var kb = new InlineKeyboard()
+    .row({ text: daily > 0 ? "Set Daily Count (" + daily + ")" : "Set Daily Count", callback_data: "wdpol_daily_" + token, style: "primary" });
+  if (daily > 0) kb.row({ text: "Turn Daily Limit OFF", callback_data: "wdpol_daily_off_" + token, style: "danger" });
+  kb.row({ text: gap > 0 ? "Set Withdrawal Gap (" + Number((gap / 60).toFixed(2)) + "h)" : "Set Withdrawal Gap (hours)", callback_data: "wdpol_gap_" + token, style: "primary" });
+  if (gap > 0) kb.row({ text: "Turn Withdrawal Gap OFF", callback_data: "wdpol_gap_off_" + token, style: "danger" });
+  kb.row(getWithdrawalPolicyBackTarget(policyKey));
+  return kb;
+}
+
+bot.callbackQuery(/^wdpol_daily_(?!off_)/, async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  var token = ctx.callbackQuery.data.replace("wdpol_daily_", "");
+  var policyKey = decodeWithdrawalPolicyKey(token);
+  if (!policyKey) return ctx.answerCallbackQuery({ text: "Invalid policy", show_alert: true }).catch(() => { });
+  userState[ctx.from.id] = "WDPOL_DAILY_" + token;
+  await ctx.answerCallbackQuery().catch(() => { });
+  await ctx.editMessageText("Set daily withdrawal count for this method.\n\nSend a whole number of withdrawals per user per IST day. Send 0 to turn it OFF.", {
+    parse_mode: "HTML",
+    reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "wdpol_cancel_" + token, style: "danger" }]] }
+  }).catch(() => { });
+});
+
+bot.callbackQuery(/^wdpol_gap_(?!off_)/, async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  var token = ctx.callbackQuery.data.replace("wdpol_gap_", "");
+  var policyKey = decodeWithdrawalPolicyKey(token);
+  if (!policyKey) return ctx.answerCallbackQuery({ text: "Invalid policy", show_alert: true }).catch(() => { });
+  userState[ctx.from.id] = "WDPOL_GAP_" + token;
+  await ctx.answerCallbackQuery().catch(() => { });
+  await ctx.editMessageText("Set the minimum time between withdrawals for this method.\n\nSend hours (decimals allowed; for example 1.5 = 1 hour 30 minutes). Send 0 to turn it OFF.", {
+    parse_mode: "HTML",
+    reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "wdpol_cancel_" + token, style: "danger" }]] }
+  }).catch(() => { });
+});
+
+bot.callbackQuery(/^wdpol_daily_off_/, async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  var key = decodeWithdrawalPolicyKey(ctx.callbackQuery.data.replace("wdpol_daily_off_", ""));
+  if (!key) return ctx.answerCallbackQuery({ text: "Invalid policy", show_alert: true }).catch(() => { });
+  await WithdrawSettings.updateOne({ method: key }, { $set: { dailyWithdrawalLimit: 0, updatedAt: new Date() } }, { upsert: true, setDefaultsOnInsert: true });
+  await ctx.answerCallbackQuery({ text: "Daily limit OFF" }).catch(() => { });
+  await ctx.editMessageText("<b>Withdrawal limits updated</b>\n\n" + escapeHtml(await getWithdrawalPolicySummary(key)), { parse_mode: "HTML", reply_markup: getWithdrawalPolicyButtons(key, await getWithdrawalPolicySettings(key)) }).catch(() => { });
+});
+
+bot.callbackQuery(/^wdpol_gap_off_/, async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  var key = decodeWithdrawalPolicyKey(ctx.callbackQuery.data.replace("wdpol_gap_off_", ""));
+  if (!key) return ctx.answerCallbackQuery({ text: "Invalid policy", show_alert: true }).catch(() => { });
+  await WithdrawSettings.updateOne({ method: key }, { $set: { withdrawalCooldownMinutes: 0, updatedAt: new Date() } }, { upsert: true, setDefaultsOnInsert: true });
+  await ctx.answerCallbackQuery({ text: "Withdrawal gap OFF" }).catch(() => { });
+  await ctx.editMessageText("<b>Withdrawal limits updated</b>\n\n" + escapeHtml(await getWithdrawalPolicySummary(key)), { parse_mode: "HTML", reply_markup: getWithdrawalPolicyButtons(key, await getWithdrawalPolicySettings(key)) }).catch(() => { });
+});
+
+bot.callbackQuery(/^wdpol_cancel_/, async (ctx) => {
+  var token = ctx.callbackQuery.data.replace("wdpol_cancel_", "");
+  var key = decodeWithdrawalPolicyKey(token);
+  delete userState[ctx.from.id];
+  await ctx.answerCallbackQuery({ text: "Cancelled" }).catch(() => { });
+  if (!key) return;
+  var summary = await getWithdrawalPolicySummary(key);
+  await ctx.editMessageText("<b>Withdrawal policy setup cancelled</b>\n\n" + escapeHtml(summary), {
+    parse_mode: "HTML",
+    reply_markup: { inline_keyboard: [[getWithdrawalPolicyBackTarget(key)]] }
+  }).catch(() => { });
+});
+
 async function atomicWithdraw(userId, amount, taxAmount, method, details, txnNumber, paymentRef, isGateway, gatewayName, gatewayResponse) {
   var user = await User.findOne({ userId: userId });
   if (!user) return null;
@@ -1905,13 +2092,17 @@ bot.callbackQuery(/^auto_bank_view_/, async function(ctx) {
   var bank = await AutoBank.findOne({ gatewayId: gwId }).lean();
   if (!bank) return;
   var statusIcon = bank.status === "active" ? "\uD83D\uDFE2 ON" : "\uD83D\uDD34 OFF";
-  var bodyText = "Status: " + statusIcon + "\nMin: " + RUPEE + (bank.minAmount || 0) + " | Max: " + RUPEE + (bank.maxAmount || 0) + "\nTax Slabs: " + (bank.taxSlabs || []).length + "\nPayout: " + (bank.payoutChannel || "Default") + "\n\nURL:\n<code>" + bank.apiUrl + "</code>";
+  var policyKey = "auto_bank:" + gwId;
+  var policySummary = await getWithdrawalPolicySummary(policyKey);
+  var bodyText = "Status: " + statusIcon + "\nMin: " + RUPEE + (bank.minAmount || 0) + " | Max: " + RUPEE + (bank.maxAmount || 0) + "\nTax Slabs: " + (bank.taxSlabs || []).length + "\nPayout: " + (bank.payoutChannel || "Default") + "\n" + escapeHtml(policySummary) + "\n\nURL:\n<code>" + escapeHtml(bank.apiUrl) + "</code>";
   var kb = new InlineKeyboard()
     .row({ text: bank.status === "active" ? "\uD83D\uDD34 Turn OFF" : "\uD83D\uDFE2 Turn ON", callback_data: "auto_bank_toggle_" + gwId, style: bank.status === "active" ? "danger" : "success" })
     .row({ text: "\uD83D\uDCB0 Set Tax Slabs", callback_data: "tax_edit_bank_" + gwId, style: "success" })
     .row({ text: "\uD83D\uDCE2 Set Payout Channel", callback_data: "auto_bank_set_payout_" + gwId, style: "primary" })
-    .row({ text: "\uD83D\uDDD1\uFE0F Delete", callback_data: "auto_bank_del_" + gwId, style: "danger" })
-    .row({ text: "Back", callback_data: "adm_auto_bank", style: "primary" });
+    .row({ text: "\uD83D\uDDD1\uFE0F Delete", callback_data: "auto_bank_del_" + gwId, style: "danger" });
+  var policyRows = getWithdrawalPolicyButtons(policyKey, await getWithdrawalPolicySettings(policyKey)).inline_keyboard;
+  for (var pri = 0; pri < policyRows.length; pri++) kb.row.apply(kb, policyRows[pri]);
+  kb.row({ text: "Back", callback_data: "adm_auto_bank", style: "primary" });
   await ctx.editMessageText("\uD83C\uDFE6 <b>" + bank.name + "</b>\n\n<blockquote>" + bodyText + "</blockquote>", { reply_markup: kb, parse_mode: "HTML" }).catch(function() { });
 });
 
@@ -2076,13 +2267,17 @@ bot.callbackQuery(/^gw_edit_/, async (ctx) => {
   var name = ctx.callbackQuery.data.replace("gw_edit_", "");
   var gw = await Gateway.findOne({ name });
   if (!gw) return;
-  var text = "<b>" + name + " Settings</b>\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\nStatus: " + (gw.isActive ? "ON" : "OFF") + "\nMin: " + RUPEE + (gw.minAmount || 0) + "\nMax: " + RUPEE + (gw.maxAmount || 0) + "\nTax Slabs: " + (gw.taxSlabs || []).length + "\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━";
+  var policyKey = "gateway:" + name;
+  var policySummary = await getWithdrawalPolicySummary(policyKey);
+  var text = "<b>" + name + " Settings</b>\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\nStatus: " + (gw.isActive ? "ON" : "OFF") + "\nMin: " + RUPEE + (gw.minAmount || 0) + "\nMax: " + RUPEE + (gw.maxAmount || 0) + "\nTax Slabs: " + (gw.taxSlabs || []).length + "\n" + escapeHtml(policySummary) + "\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━";
   var kb = new InlineKeyboard()
     .row({ text: "Set Min", callback_data: "gw_min_" + name, style: "primary" })
     .row({ text: "Set Max", callback_data: "gw_max_" + name, style: "primary" })
     .row({ text: "Set Tax Slabs", callback_data: "tax_edit_gw_" + name, style: "success" })
-    .row({ text: gw.isActive ? "Turn OFF" : "Turn ON", callback_data: "gw_toggle_" + name, style: gw.isActive ? "danger" : "success" })
-    .row({ text: "Back", callback_data: "gw_view_" + name, style: "primary" });
+    .row({ text: gw.isActive ? "Turn OFF" : "Turn ON", callback_data: "gw_toggle_" + name, style: gw.isActive ? "danger" : "success" });
+  var policyRows = getWithdrawalPolicyButtons(policyKey, await getWithdrawalPolicySettings(policyKey)).inline_keyboard;
+  for (var pri = 0; pri < policyRows.length; pri++) kb.row.apply(kb, policyRows[pri]);
+  kb.row({ text: "Back", callback_data: "gw_view_" + name, style: "primary" });
   await ctx.editMessageText(text, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
 });
 
@@ -2200,14 +2395,18 @@ bot.callbackQuery(/^auto_upi_edit_/, async (ctx) => {
   var gwId = ctx.callbackQuery.data.replace("auto_upi_edit_", "");
   var gw = await AutoUpi.findOne({ gatewayId: gwId }).lean();
   if (!gw) return;
+  var policyKey = "auto_upi:" + gwId;
+  var policySummary = await getWithdrawalPolicySummary(policyKey);
   var kb = new InlineKeyboard()
     .row({ text: "📝 Edit Name", callback_data: "auto_upi_edit_name_" + gwId, style: "primary" })
     .row({ text: "🌐 Edit URL", callback_data: "auto_upi_edit_url_" + gwId, style: "primary" })
     .row({ text: "⚙️ Edit Method", callback_data: "auto_upi_edit_method_" + gwId, style: "primary" })
     .row({ text: "💰 Set Min Amount", callback_data: "auto_upi_set_min_" + gwId, style: "primary" })
-    .row({ text: "💰 Set Max Amount", callback_data: "auto_upi_set_max_" + gwId, style: "primary" })
-    .row({ text: "Back", callback_data: "auto_upi_view_" + gwId, style: "primary" });
-  await ctx.editMessageText("✏️ <b>Edit " + gw.name + "</b>\n\nChoose what to edit:", { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
+    .row({ text: "💰 Set Max Amount", callback_data: "auto_upi_set_max_" + gwId, style: "primary" });
+  var policyRows = getWithdrawalPolicyButtons(policyKey, await getWithdrawalPolicySettings(policyKey)).inline_keyboard;
+  for (var pri = 0; pri < policyRows.length; pri++) kb.row.apply(kb, policyRows[pri]);
+  kb.row({ text: "Back", callback_data: "auto_upi_view_" + gwId, style: "primary" });
+  await ctx.editMessageText("✏️ <b>Edit " + gw.name + "</b>\n\nChoose what to edit:\n\n" + escapeHtml(policySummary), { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
 });
 
 bot.callbackQuery(/^auto_upi_edit_name_/, async (ctx) => {
@@ -2346,13 +2545,16 @@ bot.callbackQuery(/^admwd_edit_/, async (ctx) => {
   var method = ctx.callbackQuery.data.replace("admwd_edit_", "");
   var s = await WithdrawSettings.findOne({ method: method });
   if (!s) s = await WithdrawSettings.create({ method: method, isActive: false, minAmount: 0, maxAmount: 0, taxPercent: 0, taxSlabs: [] });
-  var text = "<b>" + method.toUpperCase() + " Settings</b>\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\nStatus: " + (s.isActive ? "🟢 ON" : "🔴 OFF") + "\nMin: " + RUPEE + s.minAmount + "\nMax: " + RUPEE + s.maxAmount + "\nTax Slabs: " + (s.taxSlabs || []).length + "\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━";
+  var policySummary = await getWithdrawalPolicySummary(method);
+  var text = "<b>" + method.toUpperCase() + " Settings</b>\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\nStatus: " + (s.isActive ? "🟢 ON" : "🔴 OFF") + "\nMin: " + RUPEE + s.minAmount + "\nMax: " + RUPEE + s.maxAmount + "\nTax Slabs: " + (s.taxSlabs || []).length + "\n" + escapeHtml(policySummary) + "\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━";
   var kb = new InlineKeyboard()
     .row({ text: "Set Min", callback_data: "admwd_min_" + method, style: "primary" })
     .row({ text: "Set Max", callback_data: "admwd_max_" + method, style: "primary" })
     .row({ text: "Set Tax Slabs", callback_data: "tax_edit_manual_" + method, style: "success" })
-    .row({ text: s.isActive ? "Turn OFF" : "Turn ON", callback_data: "admwd_toggle_" + method, style: s.isActive ? "danger" : "success" })
-    .row({ text: "Back", callback_data: "adm_manage_withdraw", style: "primary" });
+    .row({ text: s.isActive ? "Turn OFF" : "Turn ON", callback_data: "admwd_toggle_" + method, style: s.isActive ? "danger" : "success" });
+  var policyRows = getWithdrawalPolicyButtons(method, await getWithdrawalPolicySettings(method)).inline_keyboard;
+  for (var pri = 0; pri < policyRows.length; pri++) kb.row.apply(kb, policyRows[pri]);
+  kb.row({ text: "Back", callback_data: "adm_manage_withdraw", style: "primary" });
   await ctx.editMessageText(text, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
 });
 
@@ -5156,6 +5358,8 @@ bot.callbackQuery(/^gw_conf_yes_/, async (ctx) => {
     if (user.balance < amount) return ctx.editMessageText("❌ Insufficient balance!", { parse_mode: "HTML" }).catch(() => { });
     var wallet = user.walletNumber || "";
     if (!wallet) return ctx.editMessageText("❌ Number not saved!", { parse_mode: "HTML" }).catch(() => { });
+    var gatewayPolicy = await checkWithdrawalPolicy(userId, "gateway:" + gateway.name, gwName, gateway.name);
+    if (!gatewayPolicy.allowed) return ctx.editMessageText(escapeHtml(gatewayPolicy.message), { parse_mode: "HTML" }).catch(() => { });
     var taxAmount = calculateFixedTax(amount, gateway.taxSlabs || []);
     var payoutAmount = amount - taxAmount;
     var oldBalance = user.balance;
@@ -5250,6 +5454,8 @@ bot.callbackQuery(/^auto_upi_confirm_/, async (ctx) => {
     if (user.balance < amount) return ctx.editMessageText("❌ Insufficient balance", { parse_mode: "HTML" }).catch(() => { });
     var upiId = user.upiId;
     if (!upiId || upiId === "Not Set") return ctx.editMessageText("❌ UPI not linked", { parse_mode: "HTML" }).catch(() => { });
+    var autoUpiPolicy = await checkWithdrawalPolicy(userId, "auto_upi:" + gwId, "AUTO_UPI_" + gw.name, "Auto UPI (" + gw.name + ")");
+    if (!autoUpiPolicy.allowed) return ctx.editMessageText(escapeHtml(autoUpiPolicy.message), { parse_mode: "HTML" }).catch(() => { });
     var taxAmount = calculateFixedTax(amount, gw.taxSlabs || []);
     var payoutAmount = amount - taxAmount;
     var oldBalance = user.balance;
@@ -5330,6 +5536,8 @@ bot.callbackQuery(/^auto_bank_confirm_/, async (ctx) => {
     if (!gw) return ctx.editMessageText("❌ Gateway not available", { parse_mode: "HTML" }).catch(() => { });
     if (user.balance < amount) return ctx.editMessageText("❌ Insufficient balance", { parse_mode: "HTML" }).catch(() => { });
     if (!user.bankAccNo || user.bankAccNo === "Not Set" || !user.bankIfsc || user.bankIfsc === "Not Set") return ctx.editMessageText("❌ Bank not linked", { parse_mode: "HTML" }).catch(() => { });
+    var autoBankPolicy = await checkWithdrawalPolicy(userId, "auto_bank:" + gwId, "AUTO_BANK_" + gw.name, "Auto Bank (" + gw.name + ")");
+    if (!autoBankPolicy.allowed) return ctx.editMessageText(escapeHtml(autoBankPolicy.message), { parse_mode: "HTML" }).catch(() => { });
     var taxAmount = calculateFixedTax(amount, gw.taxSlabs || []);
     var payoutAmount = amount - taxAmount;
     var oldBalance = user.balance;
@@ -5417,6 +5625,8 @@ bot.callbackQuery(/^man_conf_yes_/, async (ctx) => {
     else if (method === "redeem") details = user.redeemCodeAddr;
     if (!details || details === "Not Set" || details.indexOf("Not Set") >= 0) return ctx.editMessageText("❌ Method not linked!", { parse_mode: "HTML" }).catch(() => { });
     var ws = await WithdrawSettings.findOne({ method: method }).lean();
+    var manualPolicy = await checkWithdrawalPolicy(userId, method, method.toUpperCase(), method.toUpperCase());
+    if (!manualPolicy.allowed) return ctx.editMessageText(escapeHtml(manualPolicy.message), { parse_mode: "HTML" }).catch(() => { });
     var minW = ws ? ws.minAmount : 0;
     var maxW = ws ? ws.maxAmount : 0;
     if (minW > 0 && amount < minW) return ctx.editMessageText("❌ Minimum: " + RUPEE + minW, { parse_mode: "HTML" }).catch(() => { });
@@ -5761,6 +5971,12 @@ bot.on("message:text", async (ctx, next) => {
     var text = ctx.message.text.trim();
     var userId = ctx.from.id;
     var state = userState[userId];
+    if (text === toSmallCaps("Cancel") || text === "❌ Cancel" || text.toLowerCase() === "cancel") {
+      delete userState[userId];
+      if (global.quickPayCache) delete global.quickPayCache[userId];
+      await ctx.reply("Cancelled", { reply_markup: await buildKeyboardFromLayout(userId), parse_mode: "HTML" }).catch(() => { });
+      return;
+    }
     if (state && await isAdmin(userId)) {
       try {
         var handled = await handleAdminTextInput(ctx, text, userId, state);
@@ -5774,12 +5990,6 @@ bot.on("message:text", async (ctx, next) => {
       return;
     }
     if (state) {
-      if (text === toSmallCaps("Cancel") || text === "❌ Cancel" || text.toLowerCase() === "cancel") {
-        delete userState[userId];
-        if (global.quickPayCache) delete global.quickPayCache[userId];
-        await ctx.reply("Cancelled", { reply_markup: await buildKeyboardFromLayout(userId), parse_mode: "HTML" }).catch(() => { });
-        return;
-      }
       if (state.indexOf("TASK_REFER_") === 0) {
         var referTaskIdText = state.replace("TASK_REFER_", "");
         delete userState[userId];
@@ -5843,6 +6053,8 @@ bot.on("message:text", async (ctx, next) => {
         var user2 = await getUser(userId);
         var gateway2 = await Gateway.findOne({ name: gwName2, isActive: true });
         if (!gateway2) return ctx.reply("❌ Gateway not found.", { reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
+        var gatewayPolicy = await checkWithdrawalPolicy(userId, "gateway:" + gateway2.name, gwName2, gateway2.name);
+        if (!gatewayPolicy.allowed) return ctx.reply(gatewayPolicy.message, { reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
         var minW = gateway2.minAmount || 0;
         var maxW = gateway2.maxAmount || 0;
         if (minW > 0 && amount < minW) return ctx.reply("❌ Minimum: " + RUPEE + minW, { reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
@@ -5862,6 +6074,8 @@ bot.on("message:text", async (ctx, next) => {
         if (isNaN(amt) || amt <= 0) return ctx.reply("❌ Invalid amount!", { reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
         var gw = await AutoUpi.findOne({ gatewayId: gwId, status: "active" });
         if (!gw) return ctx.reply("❌ Gateway not available", { reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
+        var autoUpiPolicy = await checkWithdrawalPolicy(userId, "auto_upi:" + gwId, "AUTO_UPI_" + gw.name, "Auto UPI (" + gw.name + ")");
+        if (!autoUpiPolicy.allowed) return ctx.reply(autoUpiPolicy.message, { reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
         var user3 = await getUser(userId);
         if (!user3.upiId || user3.upiId === "Not Set") return ctx.reply("❌ UPI not linked!", { reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
         if (gw.minAmount > 0 && amt < gw.minAmount) return ctx.reply("❌ Min: " + RUPEE + gw.minAmount, { reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
@@ -5878,6 +6092,8 @@ bot.on("message:text", async (ctx, next) => {
         if (isNaN(amt2) || amt2 <= 0) return ctx.reply("❌ Invalid amount!", { reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
         var bank = await AutoBank.findOne({ gatewayId: gwId2, status: "active" });
         if (!bank) return ctx.reply("❌ Gateway not available", { reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
+        var autoBankPolicy = await checkWithdrawalPolicy(userId, "auto_bank:" + gwId2, "AUTO_BANK_" + bank.name, "Auto Bank (" + bank.name + ")");
+        if (!autoBankPolicy.allowed) return ctx.reply(autoBankPolicy.message, { reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
         var user4 = await getUser(userId);
         if (!user4.bankAccNo || user4.bankAccNo === "Not Set" || !user4.bankIfsc || user4.bankIfsc === "Not Set") return ctx.reply("❌ Bank not linked!", { reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
         if (bank.minAmount > 0 && amt2 < bank.minAmount) return ctx.reply("❌ Min: " + RUPEE + bank.minAmount, { reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
@@ -5900,6 +6116,8 @@ bot.on("message:text", async (ctx, next) => {
         else if (method === "redeem") details = user5.redeemCodeAddr;
         if (!details || details === "Not Set" || details.indexOf("Not Set") >= 0) return ctx.reply("❌ " + method.toUpperCase() + " not linked! Please add it first.", { reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
         var ws = await WithdrawSettings.findOne({ method: method }).lean();
+        var manualPolicy = await checkWithdrawalPolicy(userId, method, method.toUpperCase(), method.toUpperCase());
+        if (!manualPolicy.allowed) return ctx.reply(manualPolicy.message, { reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
         var minW2 = ws ? ws.minAmount : 0;
         var maxW2 = ws ? ws.maxAmount : 0;
         if (minW2 > 0 && amt3 < minW2) return ctx.reply("❌ Minimum: " + RUPEE + minW2, { reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
@@ -6579,6 +6797,33 @@ async function handleAdminTextInput(ctx, text, userId, state) {
       if (parts7.length !== 2) { await ctx.reply("❌ Format: <code>Name | Link</code>", { parse_mode: "HTML" }).catch(() => { }); return true; }
       await SocialLink.create({ name: parts7[0], link: parts7[1] });
       await ctx.reply("✅ Added!\n\n🔗 " + parts7[0], { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "adm_manage_channels", style: "primary" }]] } }).catch(() => { });
+      return true;
+    }
+    if (state.indexOf("WDPOL_DAILY_") === 0) {
+      var dailyKey = decodeWithdrawalPolicyKey(state.slice("WDPOL_DAILY_".length));
+      var dailyCount = Number(String(text).trim());
+      if (!dailyKey || !Number.isInteger(dailyCount) || dailyCount < 0 || dailyCount > 10000) {
+        await ctx.reply("❌ Send a whole number from 0 to 10000. Use 0 to turn the daily limit OFF.").catch(() => { });
+        return true;
+      }
+      await WithdrawSettings.updateOne({ method: dailyKey }, { $set: { dailyWithdrawalLimit: dailyCount, updatedAt: new Date() } }, { upsert: true, setDefaultsOnInsert: true });
+      delete userState[userId];
+      await logAdminAction(userId, ctx.from.first_name || "Admin", "Withdrawal Daily Limit Set", dailyKey + " -> " + (dailyCount > 0 ? dailyCount + "/day" : "OFF"), 0, null);
+      await ctx.reply("✅ Daily withdrawal limit " + (dailyCount > 0 ? "set to " + dailyCount + " requests per user per IST day" : "turned OFF") + ".", { reply_markup: { inline_keyboard: [[getWithdrawalPolicyBackTarget(dailyKey)]] } }).catch(() => { });
+      return true;
+    }
+    if (state.indexOf("WDPOL_GAP_") === 0) {
+      var gapKey = decodeWithdrawalPolicyKey(state.slice("WDPOL_GAP_".length));
+      var gapHours = Number(String(text).trim());
+      if (!gapKey || !Number.isFinite(gapHours) || gapHours < 0 || gapHours > 8760) {
+        await ctx.reply("❌ Send a number of hours from 0 to 8760. Use 0 to turn this gap OFF.").catch(() => { });
+        return true;
+      }
+      var gapMinutes = gapHours > 0 ? Math.max(1, Math.round(gapHours * 60)) : 0;
+      await WithdrawSettings.updateOne({ method: gapKey }, { $set: { withdrawalCooldownMinutes: gapMinutes, updatedAt: new Date() } }, { upsert: true, setDefaultsOnInsert: true });
+      delete userState[userId];
+      await logAdminAction(userId, ctx.from.first_name || "Admin", "Withdrawal Gap Set", gapKey + " -> " + (gapMinutes > 0 ? gapHours + " hours" : "OFF"), 0, null);
+      await ctx.reply("✅ Withdrawal gap " + (gapMinutes > 0 ? "set to " + formatWithdrawalWait(gapMinutes) : "turned OFF") + ".", { reply_markup: { inline_keyboard: [[getWithdrawalPolicyBackTarget(gapKey)]] } }).catch(() => { });
       return true;
     }
     if (state.indexOf("ADMWD_MIN_") === 0) { var m1 = state.replace("ADMWD_MIN_", ""); delete userState[userId]; var av = parseFloat(text); if (isNaN(av) || av < 0) { await ctx.reply("❌ Invalid!").catch(() => { }); return true; } var ss = await WithdrawSettings.findOne({ method: m1 }); if (!ss) ss = await WithdrawSettings.create({ method: m1, isActive: false }); ss.minAmount = av; ss.updatedAt = new Date(); await ss.save(); await ctx.reply("✅ Min: " + RUPEE + av, { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "admwd_edit_" + m1, style: "primary" }]] } }).catch(() => { }); return true; }
@@ -7366,6 +7611,8 @@ async function submitMiniAppAutoUpiWithdrawal(uid, amount, gatewayId) {
   if (!user.upiId || user.upiId === "Not Set") return { success: false, error: "UPI is not linked" };
   if (Number(gateway.minAmount) > 0 && amount < Number(gateway.minAmount)) return { success: false, error: "Minimum withdrawal is " + RUPEE + gateway.minAmount };
   if (Number(gateway.maxAmount) > 0 && amount > Number(gateway.maxAmount)) return { success: false, error: "Maximum withdrawal is " + RUPEE + gateway.maxAmount };
+  var policyCheck = await checkWithdrawalPolicy(uid, "auto_upi:" + gatewayId, "AUTO_UPI_" + gateway.name, "Auto UPI (" + gateway.name + ")");
+  if (!policyCheck.allowed) return { success: false, error: policyCheck.message };
   if (user.balance < amount) return { success: false, error: "Insufficient balance" };
   var taxAmount = calculateFixedTax(amount, gateway.taxSlabs || []);
   var payoutAmount = Math.round((amount - taxAmount) * 100) / 100;
@@ -8181,6 +8428,8 @@ app.post("/miniapp/api/withdraw", async (req, res) => {
     var ws = null;
     ws = await WithdrawSettings.findOne({ method: mappedKey }).lean();
     if (!ws || ws.isActive !== true) return res.json({ success: false, error: mappedKey.toUpperCase() + " withdrawals are disabled" });
+    var manualPolicy = await checkWithdrawalPolicy(uid, mappedKey, mappedKey.toUpperCase(), mappedKey.toUpperCase());
+    if (!manualPolicy.allowed) return res.json({ success: false, error: manualPolicy.message });
     var limits = await getMiniAppWithdrawLimits(ws);
     if (limits.minW > 0 && amt < limits.minW) return res.json({ success: false, error: "Minimum withdrawal is " + RUPEE + limits.minW });
     if (limits.maxW > 0 && amt > limits.maxW) return res.json({ success: false, error: "Maximum withdrawal is " + RUPEE + limits.maxW });
@@ -9017,3 +9266,18 @@ setInterval(function() {
   if (global.broadcastCache) { for (var uid2 in global.broadcastCache) delete global.broadcastCache[uid2]; }
   if (global.taskCreation) { for (var uid3 in global.taskCreation) delete global.taskCreation[uid3]; }
 }, 30 * 60 * 1000);
+
+// Final safety net: answer stale or unregistered inline buttons so Telegram never leaves the spinner running.
+bot.on("callback_query:data", async (ctx) => {
+  if (isCancelOrBackCallback(ctx)) {
+    delete userState[ctx.from.id];
+    if (global.quickPayCache) delete global.quickPayCache[ctx.from.id];
+    await ctx.answerCallbackQuery({ text: "Cancelled" }).catch(() => { });
+    var destination = await isAdmin(ctx.from.id)
+      ? { inline_keyboard: [[{ text: "Admin Panel", callback_data: "admin", style: "primary" }]] }
+      : { inline_keyboard: [[{ text: "Back to Wallet", callback_data: "back_to_balance", style: "primary" }]] };
+    await ctx.editMessageText("Cancelled.", { reply_markup: destination }).catch(() => { });
+    return;
+  }
+  await ctx.answerCallbackQuery({ text: "This button is no longer active", show_alert: true }).catch(() => { });
+});
