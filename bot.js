@@ -153,6 +153,32 @@ function formatDateTime(date) {
   return `${String(ist.getDate()).padStart(2,'0')} ${months[ist.getMonth()]} ${ist.getFullYear()}, ${String(hours).padStart(2,'0')}:${String(ist.getMinutes()).padStart(2,'0')}:${String(ist.getSeconds()).padStart(2,'0')} ${ampm}`;
 }
 
+function getIstTimestamp(date) {
+  date = date || new Date();
+  var parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true
+  }).formatToParts(date);
+  var values = {};
+  parts.forEach(function(part) { values[part.type] = part.value; });
+  return values.day + " " + values.month + " " + values.year + ", " + values.hour + ":" + values.minute + ":" + values.second + " " + String(values.dayPeriod || "").toLowerCase();
+}
+
+function maskUpiHalf(upiId) {
+  var upi = String(upiId || "").trim();
+  var atIndex = upi.indexOf("@");
+  if (atIndex < 0) {
+    if (upi.length <= 1) return "*";
+    var keepChars = Math.max(1, Math.floor(upi.length / 2));
+    return upi.slice(0, keepChars) + "*".repeat(upi.length - keepChars);
+  }
+  var local = upi.slice(0, atIndex);
+  var handle = upi.slice(atIndex + 1);
+  if (local.length <= 1) return "*@" + handle;
+  var keep = Math.max(1, Math.floor(local.length / 2));
+  return local.slice(0, keep) + "*".repeat(local.length - keep) + "@" + handle;
+}
+
 function halfMaskUPI(upi) {
   if (!upi || upi === "Not Set") return upi;
   let str = String(upi).trim();
@@ -353,12 +379,12 @@ function validateIFSC(ifsc) {
   return /^[A-Z]{4}0[A-Z0-9]{6}$/.test(String(ifsc).trim().toUpperCase());
 }
 
-function buildSuccessMessage(amount, masked, txnNumber, processTime, methodName) {
-  return "\uD83C\uDF81 Your Withdrawal of Rs.<code>" + amount.toFixed(2) + "</code> is Successfully Processed!\uD83D\uDD25\uD83D\uDD25\n\n" +
-    "\uD83C\uDFE6 Destination ==> <code>" + masked + "</code>\n" +
-    "\uD83D\uDE80 Transaction ID ==> <code>" + txnNumber + "</code>\n" +
-    "\uD83D\uDDD3\uFE0F Date and time ==> " + formatDateTime(processTime) + "\n\n" +
-    "\u2705 Please Check Your " + methodName + " Account!";
+function buildSuccessMessage(amount, destination, txnNumber, processTime, methodName) {
+  return "🎁 Your Withdrawal of Rs.<code>" + Number(amount || 0).toFixed(2) + "</code> is Successfully Processed!🔥🔥\n\n" +
+    "🏦 Destination ==> <code>" + escapeHtml(destination || "") + "</code>\n" +
+    "🚀 Transaction ID ==> <code>" + escapeHtml(txnNumber || "") + "</code>\n" +
+    "🗓️ Date and time ==> " + escapeHtml(formatDateTime(processTime)) + "\n\n" +
+    "✅ Please Check Your " + escapeHtml(methodName || "payout") + " Account!";
 }
 
 function buildManualPendingMessage() {
@@ -368,69 +394,134 @@ function buildManualPendingMessage() {
   );
 }
 
-function buildPayoutChannelMessage(
-  methodLabel,
-  userWithdrawalCount,
-  userId,
-  amount,
-  netAmount,
-  upiDetails,
-  paymentRef,
-  statusText,
-  options
-) {
+function buildPayoutChannelMessage(methodLabel, userWithdrawalCount, userId, amount, netAmount, payoutDetails, paymentRef, statusText, options) {
   options = options || {};
-  var isApproved = Boolean(options.isApproved);
-  var adminName = options.adminName || "Admin";
-  var approvedAmount =
-    typeof options.approvedAmount === "number"
-      ? options.approvedAmount.toFixed(2)
-      : netAmount.toFixed(2);
+  var method = String(methodLabel || "Payout").toUpperCase();
+  var status = String(options.status || "pending").toLowerCase();
+  var isPending = status === "pending";
+  var isTerminal = status === "approved" || status === "rejected" || status === "cancelled";
+  var amountNumber = Number(amount) || 0;
+  var netNumber = Number(netAmount);
+  if (!Number.isFinite(netNumber)) netNumber = amountNumber;
+  var taxNumber = Number(options.taxAmount);
+  if (!Number.isFinite(taxNumber)) taxNumber = Math.max(0, amountNumber - netNumber);
+  var requestId = options.requestId || userWithdrawalCount || "-";
+  var rawAdminName = String(options.adminName || "admin");
+  var adminName = rawAdminName.charAt(0) === "@" ? "@" + rawAdminName.replace(/^@+/, "") : rawAdminName;
+  var timestamp = options.timestampStr || getIstTimestamp(options.processTime || new Date());
+  var headerLine = "⚠️ <b>New " + escapeHtml(method) + " Payout Request! (#" + escapeHtml(requestId) + ")</b>";
+  var userLink = '<a href="tg://user?id=' + escapeHtml(userId) + '"><b>' + escapeHtml(userId) + '</b></a>';
+  var requestAmountLine = "Request Amount : <b><code>" + RUPEE + amountNumber.toFixed(2) + "</code></b>";
+  var afterTaxLine = "Amount After Tax : <code>" + RUPEE + netNumber.toFixed(2) + "</code>" + (taxNumber > 0 ? " (-" + RUPEE + taxNumber.toFixed(2) + " tax)" : "");
+  var isUpi = method === "UPI";
+  var rawDetails = String(payoutDetails || "");
+  var displayDetails = isUpi
+    ? (isPending ? rawDetails : maskUpiHalf(rawDetails))
+    : halfMaskDetails(method, rawDetails);
+  var detailLabel = isUpi ? "UPI ID" : method + " Details";
+  var detailsHtml = isUpi && !isPending
+    ? "<tg-spoiler><code>" + escapeHtml(displayDetails) + "</code></tg-spoiler>"
+    : "<code>" + escapeHtml(displayDetails) + "</code>";
+  var responseText = "Pending";
+  if (isTerminal) {
+    responseText = status + " by @" + adminName + " at " + timestamp;
+  } else if (statusText && String(statusText).toLowerCase() !== "pending") {
+    responseText = String(statusText);
+  }
+  var responseLabel = isUpi ? "Manual UPI Response" : "Manual " + method + " Response";
+  return headerLine + "\n\n" +
+    "User ID : " + userLink + "\n" +
+    requestAmountLine + "\n" +
+    afterTaxLine + "\n" +
+    detailLabel + " : " + detailsHtml + "\n" +
+    "Payment Ref : <code>" + escapeHtml(paymentRef || "-") + "</code>\n\n" +
+    "<code>" + escapeHtml(responseLabel + " : " + responseText) + "</code>";
+}
 
-  var headerLine =
-    "\u26A0\uFE0F <b>New " +
-    methodLabel +
-    " Payout Request! (<code>#" +
-    userWithdrawalCount +
-    "</code>)</b>";
+async function sendPayoutChannelRequest(channelId, withdrawal) {
+  if (!channelId || !withdrawal) return null;
+  var requestId = withdrawal.withdrawalId;
+  var keyboard = { inline_keyboard: [[
+    { text: "✅ Approve", callback_data: "wd_app_" + requestId, style: "success" },
+    { text: "🚫 Reject", callback_data: "wd_rej_" + requestId, style: "danger" }
+  ]] };
+  var sent = await bot.api.sendMessage(channelId, buildPayoutChannelMessage(
+    withdrawal.method, withdrawal.userWithdrawalCount, withdrawal.userId, withdrawal.amount,
+    withdrawal.netAmount, withdrawal.details, withdrawal.paymentRef, "Pending",
+    { requestId: requestId, status: "pending", taxAmount: withdrawal.taxAmount }
+  ), { parse_mode: "HTML", reply_markup: keyboard, disable_web_page_preview: true });
+  if (sent && sent.message_id) {
+    await Withdrawal.updateOne({ withdrawalId: requestId }, { $set: {
+      payoutChannelId: String(channelId), payoutMessageId: sent.message_id
+    } }).catch(function(error) { console.error("Store payout message reference:", error.message); });
+  }
+  return sent;
+}
 
-  var userLine = "User : <code>" + userId + "</code>";
-  var requestAmountLine =
-    "<b>Request Amount</b> : <code>" + RUPEE + amount + "</code>";
-  var afterTaxLine =
-    "<b>Amount After Tax</b> : <code>" + RUPEE + netAmount.toFixed(2) + "</code>";
-  var upiLine = isApproved
-    ? "<b>UPI ID</b> : <tg-spoiler><code>" + upiDetails + "</code></tg-spoiler>"
-    : "<b>UPI ID</b> : <code>" + upiDetails + "</code>";
-  var paymentRefLine =
-    "<b>Payment Ref</b> : <code>" + paymentRef + "</code>";
+async function notifyPayoutChannelFailure(withdrawalId, channelId, error) {
+  try {
+    var ownerId = Number(await getConfig("owner_id", MAIN_OWNER_ID));
+    if (!ownerId) return;
+    var notice = "⚠️ Withdrawal #" + String(withdrawalId) + " is still pending, but its payout-channel notification could not be sent to " + String(channelId) + ". Check the pending withdrawals in the bot admin panel. Error: " + String(error && error.message || error || "Unknown error").slice(0, 300);
+    await bot.api.sendMessage(ownerId, notice);
+  } catch (sendError) {
+    console.error("Payout notification failure alert:", sendError && sendError.message || sendError);
+  }
+}
 
-  var responseValue = isApproved
-    ? "<code>Approved by " +
-      adminName +
-      " | Amount " +
-      RUPEE +
-      approvedAmount +
-      " successfully</code>"
-    : statusText || "Under Review";
-
-  var responseLine = "<b>Manual UPI Response</b> : " + responseValue;
-
-  return (
-    headerLine +
-    "\n\n" +
-    userLine +
-    "\n" +
-    requestAmountLine +
-    "\n" +
-    afterTaxLine +
-    "\n" +
-    upiLine +
-    "\n" +
-    paymentRefLine +
-    "\n\n" +
-    responseLine
+async function updatePayoutChannelMessage(withdrawal, status, adminName, processTime, fallbackCtx) {
+  if (!withdrawal) return false;
+  var netAmount = Number(withdrawal.netAmount);
+  if (!Number.isFinite(netAmount)) netAmount = Number(withdrawal.amount || 0) - Number(withdrawal.taxAmount || 0);
+  var text = buildPayoutChannelMessage(
+    withdrawal.method, withdrawal.userWithdrawalCount, withdrawal.userId, withdrawal.amount,
+    netAmount, withdrawal.details, withdrawal.paymentRef, status,
+    { requestId: withdrawal.withdrawalId, status: status, adminName: adminName, processTime: processTime, timestampStr: getIstTimestamp(processTime), taxAmount: withdrawal.taxAmount }
   );
+  var options = { parse_mode: "HTML", reply_markup: { inline_keyboard: [] }, link_preview_options: { is_disabled: true } };
+  var updated = false;
+  if (withdrawal.payoutChannelId && withdrawal.payoutMessageId) {
+    try {
+      await bot.api.editMessageText(withdrawal.payoutChannelId, withdrawal.payoutMessageId, text, options);
+      updated = true;
+    } catch (error) {
+      console.error("Update payout channel message:", error && error.message || error);
+    }
+  }
+  if (fallbackCtx && fallbackCtx.callbackQuery && fallbackCtx.callbackQuery.message) {
+    var callbackMessage = fallbackCtx.callbackQuery.message;
+    var sameMessage = withdrawal.payoutChannelId && withdrawal.payoutMessageId &&
+      String(callbackMessage.chat && callbackMessage.chat.id) === String(withdrawal.payoutChannelId) &&
+      Number(callbackMessage.message_id) === Number(withdrawal.payoutMessageId);
+    if (!sameMessage) {
+      try { await fallbackCtx.editMessageText(text, options); updated = true; }
+      catch (error) { console.error("Update admin withdrawal view:", error && error.message || error); }
+    }
+  } else if (fallbackCtx && !withdrawal.payoutChannelId) {
+    try { await fallbackCtx.editMessageText(text, options); updated = true; }
+    catch (error) { console.error("Update admin withdrawal view:", error && error.message || error); }
+  }
+  return updated;
+}
+
+async function refundPendingWithdrawal(withdrawal, actionLabel) {
+  var amount = Number(withdrawal.amount) || 0;
+  var taxAmount = Number(withdrawal.taxAmount) || 0;
+  var user = await User.findOneAndUpdate({ userId: withdrawal.userId }, {
+    $inc: { balance: amount, withdrawnTotal: -amount }
+  }, { new: true });
+  if (!user) throw new Error("Withdrawal owner not found");
+  if (Number(user.withdrawnTotal) < 0) {
+    user.withdrawnTotal = 0;
+    await user.save();
+  }
+  await logBalanceHistory(withdrawal.userId, "Withdrawal " + actionLabel + " Refund", amount);
+  if (taxAmount > 0) {
+    var ownerId = Number(await getConfig("owner_id", MAIN_OWNER_ID));
+    var owner = await User.findOneAndUpdate({ userId: ownerId }, { $inc: { balance: -taxAmount } }, { new: true });
+    if (owner) await logBalanceHistory(ownerId, "Withdrawal Tax Reversed (" + actionLabel + ")", -taxAmount);
+  }
+  return User.findOne({ userId: withdrawal.userId }).lean();
 }
 
 function buildWithdrawalConfirmMessage(amount, payoutAmount, taxAmount, walletOrUpi) {
@@ -564,6 +655,8 @@ const withdrawalSchema = new mongoose.Schema({
   newBalance: { type: Number, default: 0 },
   userMessageId: { type: Number, default: null },
   userChatId: { type: Number, default: null },
+  payoutChannelId: { type: String, default: "" },
+  payoutMessageId: { type: Number, default: null },
   approvedBy: { type: String, default: "" },
   approvedAt: { type: Date, default: null },
   createdAt: { type: Date, default: Date.now }
@@ -5350,10 +5443,13 @@ bot.callbackQuery(/^man_conf_yes_/, async (ctx) => {
     await ctx.editMessageText(buildManualPendingMessage(amount, methodLabel, halfMaskDetails(methodLabel, details), userWithdrawalCount, taxAmount, netAmount, user.balance), { parse_mode: "HTML" }).catch(() => { });
     var payoutChannel = await getMethodPayoutChannel(method, ws);
     if (payoutChannel && payoutChannel !== "Not Set") {
-      var adminKb = { inline_keyboard: [[{ text: "✅ Approve", callback_data: "wd_app_" + withdrawalId, style: "success" }, { text: "🚫 Reject", callback_data: "wd_rej_" + withdrawalId, style: "danger" }]] };
       try {
-        await bot.api.sendMessage(payoutChannel, buildPayoutChannelMessage(methodLabel, userWithdrawalCount, userId, amount, netAmount, halfMaskDetails(methodLabel, details), paymentRef, "Pending"), { parse_mode: "HTML", reply_markup: adminKb, disable_web_page_preview: true }).catch(() => { });
-      } catch (e) { console.error("Payout channel error:", e.message); }
+        var payoutRequest = await Withdrawal.findOne({ withdrawalId: withdrawalId });
+        await sendPayoutChannelRequest(payoutChannel, payoutRequest);
+      } catch (e) {
+        console.error("Payout channel error:", e.message);
+        await notifyPayoutChannelFailure(withdrawalId, payoutChannel, e);
+      }
     }
     var restoreKb = await buildKeyboardFromLayout(userId);
     await ctx.reply(" ", { reply_markup: restoreKb }).then(function(m) { return ctx.api.deleteMessage(ctx.chat.id, m.message_id).catch(() => { }); }).catch(() => { });
@@ -5539,64 +5635,52 @@ bot.callbackQuery("qp_set_tax", async (ctx) => {
 bot.callbackQuery(/^wd_app_/, async (ctx) => {
   if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
   var wdId = ctx.callbackQuery.data.replace("wd_app_", "");
-  var wd = await Withdrawal.findOne({ withdrawalId: wdId });
-  if (!wd || wd.status !== "Pending") return ctx.answerCallbackQuery({ text: "Already processed", show_alert: true }).catch(() => { });
+  var pending = await Withdrawal.findOne({ withdrawalId: wdId }).lean();
+  if (!pending || pending.status !== "Pending") return ctx.answerCallbackQuery({ text: "Already processed", show_alert: true }).catch(() => { });
   var processTime = new Date();
   var adminTag = ctx.from.username ? "@" + ctx.from.username : (ctx.from.first_name || "Admin");
-  wd.status = "Approved";
-  if (!wd.txnNumber) wd.txnNumber = generateTxnNumber();
-  wd.approvedBy = adminTag;
-  wd.approvedAt = processTime;
-  await wd.save();
+  var txnNumber = pending.txnNumber || generateTxnNumber();
+  var wd = await Withdrawal.findOneAndUpdate({ withdrawalId: wdId, status: "Pending" }, {
+    $set: { status: "Approved", txnNumber: txnNumber, approvedBy: adminTag, approvedAt: processTime }
+  }, { new: true });
+  if (!wd) return ctx.answerCallbackQuery({ text: "Already processed", show_alert: true }).catch(() => { });
+
   await LiveFund.findOneAndUpdate({ key: "main_fund" }, { $inc: { usedFund: wd.amount } }, { upsert: true });
-  var serverUrl = process.env.RENDER_EXTERNAL_URL || ("http://localhost:" + PORT);
-  if (serverUrl.indexOf("http") !== 0) serverUrl = "https://" + serverUrl;
-  var receiptUrl = serverUrl + "/receipt/" + wd.withdrawalId;
-  await ctx.answerCallbackQuery({ text: "✅ Approved!" }).catch(() => { });
-
-  var hiddenDetails = "<tg-spoiler>" + wd.details + "</tg-spoiler>";
-
-  var userNotified = false;
+  await logAdminAction(ctx.from.id, adminTag, "Withdrawal Approved", String(wd.withdrawalId), wd.amount, wd.userId);
+  var receiptUrl = getServerBaseUrl() + "/receipt/" + wd.withdrawalId;
+  var netAmount = Number(wd.netAmount);
+  if (!Number.isFinite(netAmount)) netAmount = Number(wd.amount) - Number(wd.taxAmount || 0);
   try {
-    await bot.api.sendMessage(wd.userId, buildSuccessMessage(wd.netAmount || wd.amount, hiddenDetails, wd.txnNumber, processTime, wd.method), { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "✅ Check Status", url: receiptUrl, style: "success" }]] } });
-    userNotified = true;
+    await bot.api.sendMessage(wd.userId, buildSuccessMessage(netAmount, halfMaskDetails(wd.method, wd.details), wd.txnNumber, processTime, wd.method), {
+      parse_mode: "HTML",
+      reply_markup: { inline_keyboard: [[{ text: "✅ Check Status", url: receiptUrl, style: "success" }]] }
+    });
   } catch (e) { console.error("User notify fail:", e.message); }
-
-  var methodDisplay = wd.method.toUpperCase();
-  var taxAmount = wd.taxAmount || 0;
-  var netAmount = wd.netAmount || (wd.amount - taxAmount);
-  try {
-    await ctx.editMessageText(buildPayoutChannelMessage(methodDisplay, wd.userWithdrawalCount, wd.userId, wd.amount, netAmount, hiddenDetails, wd.paymentRef || "-", "approved by " + adminTag + " at " + formatDateTime(processTime)), { parse_mode: "HTML" }).catch(() => { });
-  } catch (e) { }
+  await updatePayoutChannelMessage(wd, "approved", adminTag, processTime, ctx);
+  await ctx.answerCallbackQuery({ text: "✅ Approved!" }).catch(() => { });
 });
-
 
 bot.callbackQuery(/^wd_rej_/, async (ctx) => {
   if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
   var wdId = ctx.callbackQuery.data.replace("wd_rej_", "");
-  var wd = await Withdrawal.findOne({ withdrawalId: wdId });
-  if (!wd || wd.status !== "Pending") return ctx.answerCallbackQuery({ text: "Already processed", show_alert: true }).catch(() => { });
+  var pending = await Withdrawal.findOne({ withdrawalId: wdId }).lean();
+  if (!pending || pending.status !== "Pending") return ctx.answerCallbackQuery({ text: "Already processed", show_alert: true }).catch(() => { });
   var processTime = new Date();
   var adminTag = ctx.from.username ? "@" + ctx.from.username : (ctx.from.first_name || "Admin");
-  wd.status = "Rejected";
-  wd.approvedBy = adminTag;
-  wd.approvedAt = processTime;
-  await wd.save();
-  var user = await getUser(wd.userId);
-  user.balance += wd.amount;
-  user.withdrawnTotal = Math.max(0, (user.withdrawnTotal || 0) - wd.amount);
-  await user.save();
-  await logBalanceHistory(wd.userId, "Withdrawal Refunded", wd.amount);
-  await ctx.answerCallbackQuery({ text: "❌ Rejected!" }).catch(() => { });
-  try { await bot.api.sendMessage(wd.userId, "❌ <b>Withdrawal Rejected</b>\n\n💰 " + RUPEE + wd.amount.toFixed(2) + "\n💵 Refunded: " + RUPEE + user.balance.toFixed(2), { parse_mode: "HTML" }).catch(() => { }); } catch (e) { }
-  var maskedDetails = halfMaskDetails(wd.method, wd.details);
-  var methodDisplay = wd.method.toUpperCase();
-  var taxAmount = wd.taxAmount || 0;
-  var netAmount = wd.netAmount || (wd.amount - taxAmount);
-  try {
-    await ctx.editMessageText(buildPayoutChannelMessage(methodDisplay, wd.userWithdrawalCount, wd.userId, wd.amount, netAmount, maskedDetails, wd.paymentRef || "-", "rejected by " + adminTag + " at " + formatDateTime(processTime)), { parse_mode: "HTML" }).catch(() => { });
-  } catch (e) { }
+  var wd = await Withdrawal.findOneAndUpdate({ withdrawalId: wdId, status: "Pending" }, {
+    $set: { status: "Rejected", approvedBy: adminTag, approvedAt: processTime }
+  }, { new: true });
+  if (!wd) return ctx.answerCallbackQuery({ text: "Already processed", show_alert: true }).catch(() => { });
+  var refundedUser = await refundPendingWithdrawal(wd, "Rejected");
+  await logAdminAction(ctx.from.id, adminTag, "Withdrawal Rejected", String(wd.withdrawalId), wd.amount, wd.userId);
+  await bot.api.sendMessage(wd.userId,
+    "❌ <b>Withdrawal Rejected</b>\n\n💰 " + RUPEE + Number(wd.amount).toFixed(2) + "\n💵 Refunded balance: " + formatBalance(refundedUser.balance),
+    { parse_mode: "HTML" }
+  ).catch(() => { });
+  await updatePayoutChannelMessage(wd, "rejected", adminTag, processTime, ctx);
+  await ctx.answerCallbackQuery({ text: "❌ Rejected and refunded" }).catch(() => { });
 });
+
 
 bot.callbackQuery("adm_recent_actions", async (ctx) => {
   ctx.answerCallbackQuery().catch(() => { });
@@ -8112,10 +8196,13 @@ app.post("/miniapp/api/withdraw", async (req, res) => {
     var netAmount = Math.round((amt - taxAmount) * 100) / 100;
     var payoutChannel = await getMethodPayoutChannel(mappedKey, ws);
     if (payoutChannel && payoutChannel !== "Not Set") {
-      var adminKb = { inline_keyboard: [[{ text: "✅ Approve", callback_data: "wd_app_" + result.withdrawalId, style: "success" }, { text: "🚫 Reject", callback_data: "wd_rej_" + result.withdrawalId, style: "danger" }]] };
       try {
-        await bot.api.sendMessage(payoutChannel, buildPayoutChannelMessage(methodLabel, result.userWithdrawalCount, uid, amt, netAmount, halfMaskDetails(methodLabel, details), paymentRef, "Pending"), { parse_mode: "HTML", reply_markup: adminKb, disable_web_page_preview: true }).catch(() => { });
-      } catch (e) { }
+        var payoutRequest = await Withdrawal.findOne({ withdrawalId: result.withdrawalId });
+        await sendPayoutChannelRequest(payoutChannel, payoutRequest);
+      } catch (e) {
+        console.error("Mini App payout channel error:", e.message);
+        await notifyPayoutChannelFailure(result.withdrawalId, payoutChannel, e);
+      }
     }
     res.json({ success: true, withdrawalId: result.withdrawalId, amount: amt, taxAmount: taxAmount, netAmount: netAmount, newBalance: updatedUser ? updatedUser.balance : result.newBalance, status: "Pending", message: "Withdrawal of " + RUPEE + amt + " submitted!" });
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
@@ -8374,21 +8461,25 @@ app.post("/miniapp/api/admin/approve-wd/:id", async (req, res) => {
   try {
     var adminId = await requireMiniAppAdmin(req, res);
     if (!adminId) return;
-    var wd = await Withdrawal.findOne({ withdrawalId: req.params.id });
-    if (!wd || wd.status !== "Pending") return res.json({ success: false, error: "Already processed" });
+    var pending = await Withdrawal.findOne({ withdrawalId: req.params.id }).lean();
+    if (!pending || pending.status !== "Pending") return res.json({ success: false, error: "Already processed" });
     var processTime = new Date();
-    wd.status = "Approved";
-    if (!wd.txnNumber) wd.txnNumber = generateTxnNumber();
-    wd.approvedBy = "MiniApp Admin (" + adminId + ")";
-    wd.approvedAt = processTime;
-    await wd.save();
+    var adminTag = "MiniApp Admin (" + adminId + ")";
+    var txnNumber = pending.txnNumber || generateTxnNumber();
+    var wd = await Withdrawal.findOneAndUpdate({ withdrawalId: req.params.id, status: "Pending" }, {
+      $set: { status: "Approved", txnNumber: txnNumber, approvedBy: adminTag, approvedAt: processTime }
+    }, { new: true });
+    if (!wd) return res.json({ success: false, error: "Already processed" });
     await LiveFund.findOneAndUpdate({ key: "main_fund" }, { $inc: { usedFund: wd.amount } }, { upsert: true });
     await logAdminAction(adminId, "MiniApp Admin", "Withdrawal Approved", String(wd.withdrawalId), wd.amount, wd.userId);
     var receiptUrl = getServerBaseUrl() + "/receipt/" + wd.withdrawalId;
-    try {
-      var hiddenDetails = "<tg-spoiler>" + escapeHtml(wd.details) + "</tg-spoiler>";
-      await bot.api.sendMessage(wd.userId, buildSuccessMessage(wd.netAmount || wd.amount, hiddenDetails, wd.txnNumber, processTime, wd.method), { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "✅ Check Status", url: receiptUrl, style: "success" }]] } }).catch(() => { });
-    } catch (e) { }
+    var netAmount = Number(wd.netAmount);
+    if (!Number.isFinite(netAmount)) netAmount = Number(wd.amount) - Number(wd.taxAmount || 0);
+    await bot.api.sendMessage(wd.userId, buildSuccessMessage(netAmount, halfMaskDetails(wd.method, wd.details), wd.txnNumber, processTime, wd.method), {
+      parse_mode: "HTML",
+      reply_markup: { inline_keyboard: [[{ text: "✅ Check Status", url: receiptUrl, style: "success" }]] }
+    }).catch(() => { });
+    await updatePayoutChannelMessage(wd, "approved", adminTag, processTime);
     res.json({ success: true });
   } catch (e) { res.json({ success: false, error: e.message }); }
 });
@@ -8397,19 +8488,21 @@ app.post("/miniapp/api/admin/reject-wd/:id", async (req, res) => {
   try {
     var adminId = await requireMiniAppAdmin(req, res);
     if (!adminId) return;
-    var wd = await Withdrawal.findOne({ withdrawalId: req.params.id });
-    if (!wd || wd.status !== "Pending") return res.json({ success: false, error: "Already processed" });
-    wd.status = "Rejected";
-    wd.approvedBy = "MiniApp Admin (" + adminId + ")";
-    wd.approvedAt = new Date();
-    await wd.save();
-    var user = await getUser(wd.userId);
-    user.balance = (user.balance || 0) + wd.amount;
-    user.withdrawnTotal = Math.max(0, (user.withdrawnTotal || 0) - wd.amount);
-    await user.save();
-    await logBalanceHistory(wd.userId, "Withdrawal Refunded (MiniApp)", wd.amount);
+    var pending = await Withdrawal.findOne({ withdrawalId: req.params.id }).lean();
+    if (!pending || pending.status !== "Pending") return res.json({ success: false, error: "Already processed" });
+    var processTime = new Date();
+    var adminTag = "MiniApp Admin (" + adminId + ")";
+    var wd = await Withdrawal.findOneAndUpdate({ withdrawalId: req.params.id, status: "Pending" }, {
+      $set: { status: "Rejected", approvedBy: adminTag, approvedAt: processTime }
+    }, { new: true });
+    if (!wd) return res.json({ success: false, error: "Already processed" });
+    var user = await refundPendingWithdrawal(wd, "Rejected");
     await logAdminAction(adminId, "MiniApp Admin", "Withdrawal Rejected", String(wd.withdrawalId), wd.amount, wd.userId);
-    try { await bot.api.sendMessage(wd.userId, "❌ <b>Withdrawal Rejected</b>\n\n💰 " + RUPEE + wd.amount.toFixed(2) + "\n💵 Refunded: " + RUPEE + user.balance.toFixed(2), { parse_mode: "HTML" }).catch(() => { }); } catch (e) { }
+    await bot.api.sendMessage(wd.userId,
+      "❌ <b>Withdrawal Rejected</b>\n\n💰 " + RUPEE + Number(wd.amount).toFixed(2) + "\n💵 Refunded balance: " + formatBalance(user.balance),
+      { parse_mode: "HTML" }
+    ).catch(() => { });
+    await updatePayoutChannelMessage(wd, "rejected", adminTag, processTime);
     res.json({ success: true });
   } catch (e) { res.json({ success: false, error: e.message }); }
 });
