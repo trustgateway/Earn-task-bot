@@ -1012,7 +1012,6 @@ const DEFAULT_ADMIN_PANEL_LAYOUT = [
   { name: `🚫 Manage Ban Wallet`, key: "adm_manage_ban_wallet", row: 3, hidden: false, style: "" },
   { name: `💸 Withdraw Status`, key: "adm_wd_status", row: 4, hidden: false, style: "" },
   { name: `💳 Deposit`, key: "adm_deposit", row: 4, hidden: false, style: "" },
-  { name: `👥 Customers Team: Small Caps ON`, key: "adm_text_style_toggle", row: 14, hidden: false, style: "success" },
   { name: `➕ Add Balance`, key: "adm_add_bal", row: 4, hidden: false, style: "" },
   { name: `➖ Remove Balance`, key: "adm_rem_bal", row: 5, hidden: false, style: "" },
   { name: `⚡ Manage Your Channels`, key: "adm_manage_channels", row: 5, hidden: false, style: "" },
@@ -1304,6 +1303,25 @@ async function animateProcessing(ctx, messageId, chatId, durationMs = 30000) {
   return interval;
 }
 
+async function notifyPayoutFailure(bot, channels, userId, amount, payoutAmount, method, gatewayName, reason) {
+  var channelIds = Array.isArray(channels) ? channels : [channels];
+  var cleanChannels = Array.from(new Set(channelIds.filter(function(id) { return id && id !== "Not Set"; }).map(String)));
+  if (!cleanChannels.length) return;
+  var errorText = String(reason || "Payout failed").replace(/[\r\n]+/g, " ").slice(0, 400);
+  var message = "❌ <b>Withdrawal Payout Failed</b> ❌\n\n" +
+    "👤 User: <code>" + escapeHtml(userId) + "</code>\n" +
+    "💸 Amount: " + RUPEE + Number(amount || 0).toFixed(2) + " INR" +
+    (payoutAmount == null ? "" : " (Net: " + RUPEE + Number(payoutAmount || 0).toFixed(2) + ")") + "\n" +
+    "🏦 Method: " + escapeHtml(method || "Gateway") + "\n" +
+    "⚙️ Gateway: " + escapeHtml(gatewayName || "Unknown") + "\n" +
+    "🕒 Time: " + escapeHtml(formatDateTime(new Date())) + "\n" +
+    "📝 Reason: " + escapeHtml(errorText);
+  for (var i = 0; i < cleanChannels.length; i++) {
+    try { await bot.api.sendMessage(cleanChannels[i], message, { parse_mode: "HTML" }); }
+    catch (err) { console.error("Payout failure channel notification:", err && err.message || err); }
+  }
+}
+
 async function processGatewayPayout(opts) {
   try {
     var bot = opts.bot;
@@ -1328,6 +1346,7 @@ async function processGatewayPayout(opts) {
       try { resData = JSON.stringify(response.data); } catch (e) { resData = String(response.data); }
     } catch (apiErr) {
       var apiMsg = (apiErr.response && apiErr.response.data && apiErr.response.data.message) || apiErr.message || 'Gateway request failed';
+      await notifyPayoutFailure(bot, channelList, userId, amount, payoutAmount, "Gateway", gatewayInfo.name, apiMsg);
       return { status: 'error', message: apiMsg };
     }
     var isSuccess = false;
@@ -1350,10 +1369,14 @@ async function processGatewayPayout(opts) {
       var errMsg = 'Gateway declined';
       if (response.data && response.data.message) errMsg = response.data.message;
       else if (resData && resData.length < 100) errMsg = resData;
+      await notifyPayoutFailure(bot, channelList, userId, amount, payoutAmount, "Gateway", gatewayInfo.name, errMsg);
       return { status: 'failed', message: errMsg, rawResponse: resData ? resData.substring(0, 300) : '' };
     }
     var user = await User.findOne({ userId: userId });
-    if (!user) return { status: 'error', message: 'User not found' };
+    if (!user) {
+      await notifyPayoutFailure(bot, channelList, userId, amount, payoutAmount, "Gateway", gatewayInfo.name, "User not found after gateway success");
+      return { status: 'error', message: 'User not found' };
+    }
     var maskedWallet = halfMaskWallet(wallet);
     var cleanResponse = removeUPIFieldsFromResponse(resData);
     var now = new Date();
@@ -1371,7 +1394,10 @@ async function processGatewayPayout(opts) {
       if (channelList[i]) try { await bot.api.sendMessage(channelList[i], msg, { parse_mode: "HTML" }).catch(function() { }); } catch (e) { }
     }
     return { status: 'success', txnNumber: txnNumber || generateTxnNumber(), rawResponse: resData };
-  } catch (e) { return { status: 'error', message: e.message }; }
+  } catch (e) {
+    await notifyPayoutFailure(opts.bot, opts.channelList || [], opts.userId, opts.amount, opts.payoutAmount, "Gateway", opts.gatewayInfo && opts.gatewayInfo.name, e.message);
+    return { status: 'error', message: e.message };
+  }
 }
 
 async function processAutoUpiPayout(opts) {
@@ -1398,6 +1424,8 @@ async function processAutoUpiPayout(opts) {
       try { resData = JSON.stringify(response.data); } catch (e) { resData = String(response.data); }
     } catch (apiErr) {
       var apiMsg2 = (apiErr.response && apiErr.response.data && apiErr.response.data.message) || apiErr.message;
+      var failChannel = await getMethodPayoutChannel("auto_upi", gateway);
+      await notifyPayoutFailure(bot, failChannel, userId, amount, payoutAmount, "Auto UPI", gateway.name, apiMsg2);
       return { status: 'error', message: apiMsg2 };
     }
     var isSuccess = false, txnId = null;
@@ -1410,9 +1438,18 @@ async function processAutoUpiPayout(opts) {
       }
       if (!isSuccess && resData && /success|completed|done|paid/i.test(resData)) isSuccess = true;
     } catch (e) { }
-    if (!isSuccess) return { status: 'failed', message: (response.data && response.data.message) || 'Gateway declined', rawResponse: resData ? resData.substring(0, 300) : '' };
+    if (!isSuccess) {
+      var declineMessage = (response.data && response.data.message) || 'Gateway declined';
+      var failChannel = await getMethodPayoutChannel("auto_upi", gateway);
+      await notifyPayoutFailure(bot, failChannel, userId, amount, payoutAmount, "Auto UPI", gateway.name, declineMessage);
+      return { status: 'failed', message: declineMessage, rawResponse: resData ? resData.substring(0, 300) : '' };
+    }
     var user = await User.findOne({ userId: userId });
-    if (!user) return { status: 'error', message: 'User not found' };
+    if (!user) {
+      var failChannel = await getMethodPayoutChannel("auto_upi", gateway);
+      await notifyPayoutFailure(bot, failChannel, userId, amount, payoutAmount, "Auto UPI", gateway.name, "User not found after gateway success");
+      return { status: 'error', message: 'User not found' };
+    }
     var maskedUPI = halfMaskUPI(upiId);
     var cleanResponse = removeUPIFieldsFromResponse(resData);
     var now = new Date();
@@ -1431,7 +1468,11 @@ async function processAutoUpiPayout(opts) {
       try { await bot.api.sendMessage(payoutChannel, msg, { parse_mode: "HTML" }).catch(function() { }); } catch (e) { }
     }
     return { status: 'success', txnNumber: txnId || generateTxnNumber(), rawResponse: resData };
-  } catch (e) { return { status: 'error', message: e.message }; }
+  } catch (e) {
+    var failChannel = await getMethodPayoutChannel("auto_upi", opts.gateway || {});
+    await notifyPayoutFailure(opts.bot, failChannel, opts.userId, opts.amount, opts.payoutAmount, "Auto UPI", opts.gateway && opts.gateway.name, e.message);
+    return { status: 'error', message: e.message };
+  }
 }
 
 async function processAutoBankPayout(opts) {
@@ -1456,6 +1497,8 @@ async function processAutoBankPayout(opts) {
       try { resData = JSON.stringify(response.data); } catch (e) { resData = String(response.data); }
     } catch (apiErr) {
       var apiMsg3 = (apiErr.response && apiErr.response.data && apiErr.response.data.message) || apiErr.message;
+      var failChannel = await getMethodPayoutChannel("auto_bank", gateway);
+      await notifyPayoutFailure(bot, failChannel, userId, amount, payoutAmount, "Auto Bank", gateway.name, apiMsg3);
       return { status: 'error', message: apiMsg3 };
     }
     var isSuccess = false, txnId = null;
@@ -1468,9 +1511,18 @@ async function processAutoBankPayout(opts) {
       }
       if (!isSuccess && resData && /success|completed|done|paid/i.test(resData)) isSuccess = true;
     } catch (e) { }
-    if (!isSuccess) return { status: 'failed', message: (response.data && response.data.message) || 'Gateway declined', rawResponse: resData ? resData.substring(0, 300) : '' };
+    if (!isSuccess) {
+      var declineMessage = (response.data && response.data.message) || 'Gateway declined';
+      var failChannel = await getMethodPayoutChannel("auto_bank", gateway);
+      await notifyPayoutFailure(bot, failChannel, userId, amount, payoutAmount, "Auto Bank", gateway.name, declineMessage);
+      return { status: 'failed', message: declineMessage, rawResponse: resData ? resData.substring(0, 300) : '' };
+    }
     var user = await User.findOne({ userId: userId });
-    if (!user) return { status: 'error', message: 'User not found' };
+    if (!user) {
+      var failChannel = await getMethodPayoutChannel("auto_bank", gateway);
+      await notifyPayoutFailure(bot, failChannel, userId, amount, payoutAmount, "Auto Bank", gateway.name, "User not found after gateway success");
+      return { status: 'error', message: 'User not found' };
+    }
     var maskedBank = halfMaskBank(bankAccNo);
     var cleanResponse = removeUPIFieldsFromResponse(resData);
     var now = new Date();
@@ -1489,7 +1541,11 @@ async function processAutoBankPayout(opts) {
       try { await bot.api.sendMessage(payoutChannel, msg, { parse_mode: "HTML" }).catch(function() { }); } catch (e) { }
     }
     return { status: 'success', txnNumber: txnId || generateTxnNumber(), rawResponse: resData };
-  } catch (e) { return { status: 'error', message: e.message }; }
+  } catch (e) {
+    var failChannel = await getMethodPayoutChannel("auto_bank", opts.gateway || {});
+    await notifyPayoutFailure(opts.bot, failChannel, opts.userId, opts.amount, opts.payoutAmount, "Auto Bank", opts.gateway && opts.gateway.name, e.message);
+    return { status: 'error', message: e.message };
+  }
 }
 
 function encodeWithdrawalPolicyKey(policyKey) {
@@ -4235,12 +4291,28 @@ bot.callbackQuery(/^upi_reason_/, async (ctx) => {
   await ctx.api.sendMessage(ctx.from.id, "Send the rejection reason for request " + id + ":").catch(() => { });
 });
 
+async function sendCustomersTeamPanel(ctx) {
+  var enabled = (await getConfig("small_caps_enabled", true)) === true;
+  var label = enabled ? "Small Caps: ON · tap to turn OFF" : "Small Caps: OFF · tap to turn ON";
+  var text = "👥 <b>Customers Team</b>\n\nManage the customer-facing text style. Turning this OFF restores normal text throughout; links and functional values remain unchanged.";
+  await ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: { inline_keyboard: [
+    [{ text: label, callback_data: "adm_text_style_toggle", style: enabled ? "success" : "primary" }],
+    [{ text: "Back to Admin Panel", callback_data: "admin", style: "primary" }]
+  ] } }).catch(() => { });
+}
+
+bot.callbackQuery("adm_customers_team", async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  await ctx.answerCallbackQuery().catch(() => { });
+  await sendCustomersTeamPanel(ctx);
+});
+
 bot.callbackQuery("adm_text_style_toggle", async (ctx) => {
   if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
   var currentlyEnabled = (await getConfig("small_caps_enabled", true)) === true;
   await setConfig("small_caps_enabled", !currentlyEnabled);
   await ctx.answerCallbackQuery({ text: !currentlyEnabled ? "Small caps enabled" : "Small caps disabled" }).catch(() => { });
-  await sendAdminPanel(ctx, true);
+  await sendCustomersTeamPanel(ctx);
 });
 
 bot.callbackQuery("admin", async (ctx) => {
@@ -4278,12 +4350,12 @@ async function sendAdminPanel(ctx, edit) {
     "\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501";
   var freshConfig = await Config.findOne({ key: "admin_panel_layout" }).lean();
   var rawLayout = (freshConfig && freshConfig.value) ? freshConfig.value.slice() : DEFAULT_ADMIN_PANEL_LAYOUT.slice();
-  var layout = stripTestStyleAdminButton(rawLayout);
-  if (layout.length !== rawLayout.length) await setConfig("admin_panel_layout", layout);
+  var layout = stripTestStyleAdminButton(rawLayout).filter(function(b) {
+    return b.key !== "adm_text_style_toggle" && b.key !== "adm_customers_team";
+  });
   if (!layout.some(function(b) { return b.key === "adm_deposit"; })) layout.push({ name: "💳 Deposit", key: "adm_deposit", row: 4, hidden: false, style: "" });
-  if (!layout.some(function(b) { return b.key === "adm_text_style_toggle"; })) layout.push({ name: "👥 Customers Team: Small Caps ON", key: "adm_text_style_toggle", row: 14, hidden: false, style: "success" });
-  else layout.forEach(function(b) { if (b.key === "adm_text_style_toggle") b.hidden = false; });
-  var smallCapsEnabled = (await getConfig("small_caps_enabled", true)) === true;
+  layout.push({ name: "👥 Customers Team", key: "adm_customers_team", row: 14, hidden: false, style: "primary" });
+  if (JSON.stringify(layout) !== JSON.stringify(rawLayout)) await setConfig("admin_panel_layout", layout);
   configCache.data["admin_panel_layout"] = layout;
   var visibleLayout = layout.filter(function(b) { return !b.hidden; });
   var rawButtons = [];
@@ -4292,10 +4364,7 @@ async function sendAdminPanel(ctx, edit) {
     var rowButtons = visibleLayout.filter(function(b) { return b.row === r; });
     if (rowButtons.length > 0) {
       var row = rowButtons.map(function(btn) {
-        var buttonLabel = btn.key === "adm_text_style_toggle"
-          ? "👥 Customers Team: Small Caps " + (smallCapsEnabled ? "ON · tap to turn OFF" : "OFF · tap to turn ON")
-          : btn.name;
-        var b = { text: buttonLabel, callback_data: btn.key };
+        var b = { text: btn.name, callback_data: btn.key };
         if (btn.style && ["primary", "success", "danger"].indexOf(btn.style) >= 0) b.style = btn.style;
         return b;
       });
@@ -4857,7 +4926,14 @@ async function runBroadcast(adminId, ctx, cacheObj, totalUsers) {
     for (var ui = 0; ui < allUsers.length; ui++) {
       var u = allUsers[ui];
       try {
-        if (mode === "forward" && cacheObj.fromChatId && cacheObj.fromMessageId) {
+        if (cacheObj.fromChatId && cacheObj.fromMessageId && cacheObj.type === "forward") {
+          if (mode === "forward") {
+            await bot.api.forwardMessage(u.userId, cacheObj.fromChatId, cacheObj.fromMessageId);
+          } else {
+            var copyOpts = inlineKb ? { reply_markup: inlineKb } : {};
+            await bot.api.copyMessage(u.userId, cacheObj.fromChatId, cacheObj.fromMessageId, copyOpts);
+          }
+        } else if (mode === "forward" && cacheObj.fromChatId && cacheObj.fromMessageId) {
           await bot.api.forwardMessage(u.userId, cacheObj.fromChatId, cacheObj.fromMessageId);
         } else {
           await sendBroadcastWithButtons(bot, u.userId, cacheObj, inlineKb);
