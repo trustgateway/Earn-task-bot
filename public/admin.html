@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>Admin Control</title>
-<link rel="stylesheet" href="style.css">
+<title>Admin Panel</title>
+<link rel="stylesheet" href="style.css?v=admin-module-glass-1">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="miniapp.js"></script>
 <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.js"></script>
@@ -141,6 +141,36 @@ html, body {
   transform: scale(0.92);
   background: rgba(0, 255, 136, 0.15);
 }
+
+.topbar-bot-admin {
+  display:flex;align-items:center;justify-content:center;gap:6px;min-width:80px;height:38px;
+  padding:0 10px;border:1px solid rgba(255,255,255,.2);border-radius:12px;
+  background:linear-gradient(145deg,rgba(255,255,255,.13),rgba(255,255,255,.045));color:#f1f1f1;font:inherit;font-size:9px;font-weight:850;letter-spacing:.55px;cursor:pointer;
+  box-shadow:inset 0 1px rgba(255,255,255,.12),0 5px 14px rgba(0,0,0,.25);
+}
+.topbar-bot-admin .icon { width:15px;height:15px;stroke:#eee; }
+.topbar-bot-admin:active { transform:scale(.94);background:rgba(255,255,255,.13); }
+
+.admin-bridge-card {
+  position:relative;overflow:hidden;margin:0 0 14px;padding:16px;
+  border:1px solid rgba(255,255,255,.16);border-radius:19px;
+  background:radial-gradient(ellipse at 0 0,rgba(255,255,255,.11),transparent 55%),linear-gradient(145deg,rgba(25,25,25,.96),rgba(6,6,6,.98));
+  box-shadow:inset 0 1px rgba(255,255,255,.12),0 14px 32px rgba(0,0,0,.35);
+}
+.admin-bridge-head { display:flex;align-items:center;gap:11px;margin-bottom:14px; }
+.admin-bridge-icon { display:grid;place-items:center;width:40px;height:40px;flex:0 0 40px;border:1px solid rgba(255,255,255,.17);border-radius:13px;background:rgba(255,255,255,.075); }
+.admin-bridge-icon svg { width:19px;height:19px;stroke:#f3f3f3; }
+.admin-bridge-copy { flex:1;min-width:0; }
+.admin-bridge-copy strong { display:block;color:#f3f3f3;font-size:12px;font-weight:900;letter-spacing:.55px; }
+.admin-bridge-copy small { display:block;margin-top:5px;color:#999;font-size:10px;line-height:1.45; }
+.admin-bridge-badge { padding:5px 7px;border:1px solid rgba(255,255,255,.15);border-radius:999px;background:rgba(255,255,255,.06);color:#ddd;font-size:8px;font-weight:850;letter-spacing:.55px;white-space:nowrap; }
+.admin-bridge-actions { display:grid;grid-template-columns:1fr 1fr;gap:8px; }
+.admin-bridge-actions.single { grid-template-columns:1fr; }
+.admin-bridge-actions button { display:flex;align-items:center;justify-content:center;gap:7px;min-height:40px;padding:8px;border:1px solid rgba(255,255,255,.18);border-radius:11px;background:linear-gradient(135deg,#f2f2f2,#c9c9c9);color:#111;font:inherit;font-size:9px;font-weight:900;letter-spacing:.35px;cursor:pointer; }
+.admin-bridge-actions button.secondary { background:rgba(255,255,255,.07);color:#eee; }
+.admin-bridge-actions button svg { width:15px;height:15px;stroke:currentColor; }
+.admin-bridge-actions button:active { transform:scale(.97); }
+@media(max-width:360px) { .admin-bridge-actions { grid-template-columns:1fr; } }
 
 .topbar-refresh.spinning .icon {
   animation: spin 0.8s linear infinite;
@@ -1110,6 +1140,100 @@ html, body {
   .customize-row input { font-size: 12px; padding: 10px 12px; }
   .btn-save, .btn-reset { padding: 10px 12px; font-size: 10px; }
 }
+.tg-manager-card { padding:15px;margin-bottom:12px; }
+.tg-manager-help { margin:0 0 12px;color:#a0a0a0;font-size:11px;line-height:1.5; }
+.tg-field-label { display:block;margin:10px 0 6px;color:#d7d7d7;font-size:10px;font-weight:800;letter-spacing:.5px; }
+.tg-manager-input { display:block;width:100%;box-sizing:border-box;margin:0 0 10px;padding:12px;border:1px solid rgba(255,255,255,.14);border-radius:11px;background:rgba(0,0,0,.45);color:#f4f4f4;font:inherit;font-size:13px;outline:none; }
+.tg-manager-input:focus { border-color:rgba(255,255,255,.42);box-shadow:0 0 0 3px rgba(255,255,255,.055); }
+.tg-manager-input::placeholder { color:#6e6e6e; }
+.tg-session-input { min-height:96px;resize:vertical; }
+.tg-manager-inline-note { margin:0 0 10px;color:#999;font-size:10px; }
+.tg-manager-button-row { display:flex;gap:8px;align-items:stretch; }
+.tg-primary-button,.tg-secondary-button { display:flex;align-items:center;justify-content:center;gap:7px;min-width:0;flex:1;padding:11px 10px;border:1px solid rgba(255,255,255,.16);border-radius:11px;background:linear-gradient(135deg,#f4f4f4,#cfcfcf);color:#111;font:inherit;font-size:11px;font-weight:850;cursor:pointer; }
+.tg-secondary-button { background:rgba(255,255,255,.075);color:#ededed; }
+.tg-primary-button svg,.tg-secondary-button svg { width:15px;height:15px;stroke:currentColor; }
+.tg-primary-button:disabled,.tg-secondary-button:disabled { opacity:.55;cursor:wait; }
+.tg-auth-step { margin-top:11px;padding:12px;border:1px solid rgba(255,255,255,.11);border-radius:12px;background:rgba(255,255,255,.035); }
+.tg-manager-status { margin-top:11px;padding:10px 11px;border:1px solid rgba(255,255,255,.11);border-radius:10px;background:rgba(0,0,0,.32);color:#c7c7c7;font-size:11px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere; }
+.tg-manager-status.error { color:#ffd1d1;border-color:rgba(255,120,120,.28); }
+.tg-account-row { display:flex;align-items:center;gap:10px;margin:8px 0;padding:11px;border:1px solid rgba(255,255,255,.12);border-radius:13px;background:linear-gradient(120deg,rgba(255,255,255,.07),rgba(255,255,255,.025)); }
+.tg-account-state { display:grid;place-items:center;width:34px;height:34px;flex:0 0 34px;border:1px solid rgba(255,255,255,.14);border-radius:11px;background:rgba(255,255,255,.06); }
+.tg-account-state svg { width:16px;height:16px;stroke:#aaa; }
+.tg-account-state.active svg { stroke:#fff; }
+.tg-account-copy { min-width:0;flex:1; }
+.tg-account-copy strong { display:block;overflow:hidden;color:#f0f0f0;font-size:12px;text-overflow:ellipsis;white-space:nowrap; }
+.tg-account-copy small { display:block;margin-top:4px;color:#999;font-size:10px; }
+.tg-account-remove { display:grid;place-items:center;width:34px;height:34px;flex:0 0 34px;border:1px solid rgba(255,255,255,.13);border-radius:10px;background:rgba(255,255,255,.06);color:#ddd;cursor:pointer; }
+.tg-account-remove svg { width:15px;height:15px; }
+
+/* Admin directory: black glossy-glass layout inspired by the supplied reference. */
+html,body { background:#030303 !important;color:#ededed !important; }
+.topbar { border-bottom-color:rgba(255,255,255,.1);background:rgba(3,3,3,.9); }
+.topbar-back,.topbar-refresh { background:rgba(255,255,255,.055);border-color:rgba(255,255,255,.14);color:#eee; }
+.topbar-back .icon,.topbar-refresh .icon { stroke:#eee; }
+.topbar-logo .icon { stroke:#f2f2f2;filter:drop-shadow(0 0 8px rgba(255,255,255,.22)); }
+.topbar-title { background:linear-gradient(135deg,#fff,#aaa);-webkit-background-clip:text;background-clip:text; }
+.admin-stats { grid-template-columns:repeat(2,minmax(0,1fr));gap:11px;margin:10px 0 18px; }
+.admin-stats .stat-card { min-height:108px;padding:15px;border-radius:17px;text-align:left;background:radial-gradient(ellipse at 0 0,rgba(255,255,255,.08),transparent 65%),linear-gradient(145deg,rgba(24,24,24,.94),rgba(7,7,7,.98));backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border-color:rgba(255,255,255,.14);box-shadow:inset 0 1px rgba(255,255,255,.08),0 10px 25px rgba(0,0,0,.4); }
+.admin-stats .stat-card::before { background:radial-gradient(circle,rgba(255,255,255,.09),transparent 72%); }
+.admin-stats .stat-icon { justify-content:flex-start;margin-bottom:10px; }
+.admin-stats .stat-icon .icon { width:18px;height:18px;stroke:#ddd;filter:drop-shadow(0 0 5px rgba(255,255,255,.18)); }
+.admin-stats .stat-value { color:#f5f5f5;text-shadow:0 0 12px rgba(255,255,255,.16);font-size:22px; }
+.admin-stats .stat-label { color:#aaa;opacity:1;letter-spacing:1px;font-size:9px; }
+.admin-tabs { display:none !important; }
+.glass,.limits-card,.admin-item { background:linear-gradient(145deg,rgba(22,22,22,.9),rgba(6,6,6,.95));border-color:rgba(255,255,255,.12);box-shadow:inset 0 1px rgba(255,255,255,.055),0 8px 22px rgba(0,0,0,.32); }
+.section-title { color:#e8e8e8;opacity:1; }
+.section-title .icon { stroke:#ddd; }
+.admin-menu-btn { background:rgba(255,255,255,.045);border-color:rgba(255,255,255,.11);color:#eee; }
+.admin-menu-btn .menu-icon { background:rgba(255,255,255,.07);color:#eee; }
+.admin-menu-btn .menu-icon .icon,.admin-menu-btn .menu-arrow .icon { stroke:#ddd; }
+.module-directory { margin:14px 0 18px; }
+.module-directory-heading { display:flex;align-items:flex-end;justify-content:space-between;gap:10px;margin:4px 2px 16px; }
+.module-eyebrow { color:#999;font-size:8px;font-weight:900;letter-spacing:1.7px; }
+.module-directory-heading h2 { margin:5px 0 0;color:#f5f5f5;font-size:20px;font-weight:850;letter-spacing:.1px; }
+.module-count { padding:6px 9px;border:1px solid rgba(255,255,255,.14);border-radius:999px;background:rgba(255,255,255,.055);color:#bbb;font-size:8px;font-weight:850;letter-spacing:.6px;white-space:nowrap; }
+.module-section-title { display:flex;align-items:center;gap:8px;margin:18px 2px 10px;color:#aaa;font-size:9px;font-weight:900;letter-spacing:1.3px; }
+.module-section-title svg { width:14px;height:14px;stroke:#ddd; }
+.modules-grid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px; }
+.module-card { position:relative;display:flex;min-height:143px;flex-direction:column;align-items:flex-start;justify-content:flex-start;overflow:hidden;padding:14px 12px 12px;border:1px solid rgba(255,255,255,.13);border-radius:17px;background:radial-gradient(ellipse at 0 0,rgba(255,255,255,.085),transparent 62%),linear-gradient(145deg,rgba(20,20,20,.83),rgba(5,5,5,.9));backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);color:#f3f3f3;text-align:left;cursor:pointer;box-shadow:inset 0 1px rgba(255,255,255,.075),0 10px 22px rgba(0,0,0,.3);transition:transform .16s,border-color .16s,background .16s; }
+.module-card:active { transform:scale(.97);border-color:rgba(255,255,255,.3);background:linear-gradient(145deg,rgba(32,32,32,.96),rgba(8,8,8,.98)); }
+.module-icon-wrap { display:grid;place-items:center;width:35px;height:35px;margin-bottom:11px;border:1px solid rgba(255,255,255,.15);border-radius:11px;background:rgba(255,255,255,.07); }
+.module-icon-wrap svg { width:17px;height:17px;stroke:#eee; }
+.module-title { color:#f3f3f3;font-size:12px;font-weight:850;line-height:1.25; }
+.module-caption { margin-top:5px;color:#969696;font-size:9px;line-height:1.35; }
+.module-count-badge { position:absolute;top:12px;right:10px;padding:4px 6px;border:1px solid rgba(255,255,255,.12);border-radius:999px;background:rgba(255,255,255,.055);color:#ccc;font-size:8px;font-weight:800; }
+.module-back-button { display:flex;align-items:center;gap:8px;width:100%;min-height:42px;margin:0 0 13px;padding:10px 12px;border:1px solid rgba(255,255,255,.15);border-radius:12px;background:linear-gradient(135deg,rgba(255,255,255,.1),rgba(255,255,255,.035));color:#eee;font:inherit;font-size:10px;font-weight:850;letter-spacing:.55px;text-align:left;cursor:pointer; }
+.module-back-button svg { width:15px;height:15px;stroke:#eee; }
+.module-back-button:active { background:rgba(255,255,255,.14);transform:scale(.99); }
+.admin-bridge-card { border-color:rgba(255,255,255,.18); }
+.admin-bridge-badge { color:#f2f2f2; }
+@media(max-width:380px) { .admin-stats .stat-card { min-height:98px;padding:12px; } .module-card { min-height:137px;padding:12px 10px; } }
+/* Compact proportions: keep the dashboard useful without oversized tiles. */
+.admin-stats { gap:8px;margin:7px 0 12px; }
+.admin-stats .stat-card { min-height:78px;padding:10px 11px;border-radius:14px; }
+.admin-stats .stat-icon { margin-bottom:6px; }
+.admin-stats .stat-icon .icon { width:15px;height:15px; }
+.admin-stats .stat-value { font-size:18px; }
+.admin-stats .stat-label { margin-top:2px;font-size:8px; }
+.admin-bridge-card { margin-bottom:10px;padding:12px;border-radius:16px; }
+.admin-bridge-head { gap:8px;margin-bottom:10px; }
+.admin-bridge-icon { width:34px;height:34px;flex-basis:34px;border-radius:11px; }
+.admin-bridge-icon svg { width:16px;height:16px; }
+.admin-bridge-copy strong { font-size:10px; }
+.admin-bridge-copy small { margin-top:3px;font-size:9px; }
+.admin-bridge-actions button { min-height:35px;font-size:8px; }
+.module-directory { margin:9px 0 14px; }
+.module-directory-heading { margin:3px 2px 10px; }
+.module-directory-heading h2 { font-size:17px; }
+.module-section-title { margin:13px 2px 7px;font-size:8px; }
+.modules-grid { gap:8px; }
+.module-card { min-height:104px;padding:10px;border-radius:14px; }
+.module-icon-wrap { width:29px;height:29px;margin-bottom:7px;border-radius:9px; }
+.module-icon-wrap svg { width:14px;height:14px; }
+.module-title { font-size:10px; }
+.module-caption { margin-top:3px;font-size:8px; }
+.module-count-badge { top:8px;right:7px;padding:3px 5px;font-size:7px; }
+@media(max-width:380px) { .admin-stats .stat-card { min-height:72px;padding:9px; } .module-card { min-height:98px;padding:9px; } }
 </style>
 </head>
 <body>
@@ -1121,14 +1245,17 @@ html, body {
        ═══════════════════════════════════════════════════════ -->
   <header class="topbar">
     <div class="topbar-left">
-      <button class="topbar-back" onclick="goHome()">
+      <button class="topbar-back" onclick="handleAdminBack()" aria-label="Back to Admin Modules">
         <i data-lucide="arrow-left" class="icon"></i>
       </button>
       <div class="topbar-logo">
         <i data-lucide="crown" class="icon"></i>
-        <span class="topbar-title">ADMIN CONTROL</span>
+        <span class="topbar-title">ADMIN PANEL</span>
       </div>
     </div>
+    <button class="topbar-bot-admin" id="botAdminLinkButton" onclick="openBotAdmin()" style="display:none;" aria-label="Open bot Admin Panel">
+      <i data-lucide="message-circle" class="icon"></i><span>BOT ADMIN</span>
+    </button>
     <button class="topbar-refresh" id="refreshBtn" onclick="refreshAll()">
       <i data-lucide="refresh-cw" class="icon"></i>
     </button>
@@ -1246,65 +1373,87 @@ html, body {
         <i data-lucide="shield" class="icon"></i>
         <span>Admins</span>
       </button>
+      <button class="admin-tab" id="tgAccountsTab" data-tab="tgaccounts" onclick="switchTab('tgaccounts')" style="display:none;">
+        <i data-lucide="smartphone" class="icon"></i>
+        <span>TG Accounts</span>
+      </button>
     </div>
 
     <!-- ═══════════════════════════════════════════════════════
          TAB: DASHBOARD
          ═══════════════════════════════════════════════════════ -->
     <div id="tab-dashboard" class="tab-content active">
-      <div class="glass" style="padding:16px;">
-        <div class="section-title">
-          <i data-lucide="zap" class="icon"></i>
-          <span>Quick Actions</span>
+      <section class="admin-bridge-card" aria-label="Admin Panel links">
+        <div class="admin-bridge-head">
+          <span class="admin-bridge-icon"><i data-lucide="panels-top-left"></i></span>
+          <span class="admin-bridge-copy"><strong>ADMIN CONTROL CENTER</strong><small>Open any Mini App module below, or switch to the Telegram Bot Admin Panel.</small></span>
+          <span class="admin-bridge-badge">LIVE</span>
+        </div>
+        <div class="admin-bridge-actions single">
+          <button id="botAdminPanelAction" type="button" onclick="openBotAdmin()"><i data-lucide="message-circle"></i><span>OPEN BOT ADMIN PANEL</span></button>
+        </div>
+      </section>
+
+      <section class="module-directory" aria-labelledby="moduleDirectoryTitle">
+        <div class="module-directory-heading">
+          <div><span class="module-eyebrow">CONTROL CENTER</span><h2 id="moduleDirectoryTitle">Admin Modules</h2></div>
+          <span class="module-count">12 MODULES</span>
         </div>
 
-        <button class="admin-menu-btn" onclick="switchTab('withdrawals')">
-          <span class="menu-icon"><i data-lucide="arrow-up-circle" class="icon"></i></span>
-          <span class="menu-text">Pending Withdrawals</span>
-          <span class="menu-arrow"><i data-lucide="chevron-right" class="icon"></i></span>
-        </button>
+        <div class="module-section-title"><i data-lucide="activity"></i><span>OPERATIONS</span></div>
+        <div class="modules-grid">
+          <button class="module-card" type="button" onclick="switchTab('withdrawals')"><span class="module-icon-wrap"><i data-lucide="arrow-up-circle"></i></span><span class="module-title">Withdrawals</span><span class="module-caption">Review payout requests</span><span class="module-count-badge" id="moduleWdCount">0 pending</span></button>
+          <button class="module-card" type="button" onclick="switchTab('addfunds')"><span class="module-icon-wrap"><i data-lucide="circle-dollar-sign"></i></span><span class="module-title">Add Funds</span><span class="module-caption">Verify deposit requests</span><span class="module-count-badge" id="moduleAfCount">0 pending</span></button>
+          <button class="module-card" type="button" onclick="switchTab('submissions')"><span class="module-icon-wrap"><i data-lucide="clipboard-check"></i></span><span class="module-title">Task Reviews</span><span class="module-caption">Approve user submissions</span><span class="module-count-badge" id="moduleSubCount">0 pending</span></button>
+          <button class="module-card" type="button" onclick="switchTab('taskmanager')"><span class="module-icon-wrap"><i data-lucide="list-plus"></i></span><span class="module-title">Manage Tasks</span><span class="module-caption">Create and review Mini App tasks</span></button>
+          <button class="module-card" type="button" onclick="switchTab('users')"><span class="module-icon-wrap"><i data-lucide="users-round"></i></span><span class="module-title">Users</span><span class="module-caption">Search and manage users</span><span class="module-count-badge" id="moduleUsersCount">0 users</span></button>
+        </div>
 
-        <button class="admin-menu-btn" onclick="switchTab('addfunds')">
-          <span class="menu-icon"><i data-lucide="arrow-down-circle" class="icon"></i></span>
-          <span class="menu-text">Pending Add Funds</span>
-          <span class="menu-arrow"><i data-lucide="chevron-right" class="icon"></i></span>
-        </button>
+        <div class="module-section-title"><i data-lucide="sliders-horizontal"></i><span>BOT CONTROLS</span></div>
+        <div class="modules-grid">
+          <button class="module-card" type="button" onclick="switchTab('limits')"><span class="module-icon-wrap"><i data-lucide="sliders-horizontal"></i></span><span class="module-title">Limits & Methods</span><span class="module-caption">Withdrawal and deposit rules</span></button>
+          <button class="module-card" type="button" onclick="switchTab('gateways')"><span class="module-icon-wrap"><i data-lucide="globe-2"></i></span><span class="module-title">Payment Gateways</span><span class="module-caption">Configure active gateways</span></button>
+          <button class="module-card" type="button" onclick="switchTab('balance')"><span class="module-icon-wrap"><i data-lucide="wallet-cards"></i></span><span class="module-title">Balance Tools</span><span class="module-caption">Add or remove user balance</span></button>
+          <button class="module-card" type="button" onclick="switchTab('toggles')"><span class="module-icon-wrap"><i data-lucide="toggle-right"></i></span><span class="module-title">Feature Toggles</span><span class="module-caption">Control available features</span></button>
+          <button class="module-card" type="button" onclick="switchTab('customize')"><span class="module-icon-wrap"><i data-lucide="palette"></i></span><span class="module-title">Theme & Branding</span><span class="module-caption">Customize Mini App identity</span></button>
+          <button class="module-card" type="button" onclick="switchTab('settings')"><span class="module-icon-wrap"><i data-lucide="settings-2"></i></span><span class="module-title">General Settings</span><span class="module-caption">Support, payout and UPI</span></button>
+        </div>
 
-        <button class="admin-menu-btn" onclick="switchTab('submissions')">
-          <span class="menu-icon"><i data-lucide="camera" class="icon"></i></span>
-          <span class="menu-text">Task Submissions</span>
-          <span class="menu-arrow"><i data-lucide="chevron-right" class="icon"></i></span>
-        </button>
+        <div class="module-section-title owner-module-heading" style="display:none"><i data-lucide="shield-check"></i><span>OWNER TOOLS</span></div>
+        <div class="modules-grid owner-module-grid">
+          <button class="module-card owner-module" type="button" onclick="switchTab('admins')"><span class="module-icon-wrap"><i data-lucide="user-round-cog"></i></span><span class="module-title">Admin Access</span><span class="module-caption">Manage administrators</span></button>
+          <button class="module-card owner-module" type="button" onclick="switchTab('tgaccounts')"><span class="module-icon-wrap"><i data-lucide="smartphone"></i></span><span class="module-title">Telegram Accounts</span><span class="module-caption">Owner-only account manager</span></button>
+        </div>
+      </section>
+    </div>
 
-        <button class="admin-menu-btn" onclick="switchTab('limits')">
-          <span class="menu-icon"><i data-lucide="sliders-horizontal" class="icon"></i></span>
-          <span class="menu-text">Withdraw & Add Fund Limits</span>
-          <span class="menu-arrow"><i data-lucide="chevron-right" class="icon"></i></span>
-        </button>
-
-        <button class="admin-menu-btn" onclick="switchTab('gateways')">
-          <span class="menu-icon"><i data-lucide="globe" class="icon"></i></span>
-          <span class="menu-text">Gateway Setup</span>
-          <span class="menu-arrow"><i data-lucide="chevron-right" class="icon"></i></span>
-        </button>
-
-        <button class="admin-menu-btn" onclick="switchTab('balance')">
-          <span class="menu-icon"><i data-lucide="coins" class="icon"></i></span>
-          <span class="menu-text">Balance Management</span>
-          <span class="menu-arrow"><i data-lucide="chevron-right" class="icon"></i></span>
-        </button>
-
-        <button class="admin-menu-btn" onclick="switchTab('toggles')">
-          <span class="menu-icon"><i data-lucide="toggle-right" class="icon"></i></span>
-          <span class="menu-text">Feature Toggles</span>
-          <span class="menu-arrow"><i data-lucide="chevron-right" class="icon"></i></span>
-        </button>
+    <!-- MINI APP TASK MANAGEMENT -->
+    <div id="tab-taskmanager" class="tab-content">
+      <div class="glass tg-manager-card" style="padding:16px;margin-bottom:14px;">
+        <div class="section-title"><i data-lucide="list-plus" class="icon"></i><span>Create Mini App Task</span></div>
+        <p class="tg-manager-help">Tasks created here appear in the Mini App task list. Submissions will use the same bot review and approval workflow.</p>
+        <label class="tg-field-label" for="miniTaskTitle">Task title</label>
+        <input id="miniTaskTitle" class="tg-manager-input" maxlength="120" placeholder="e.g. Follow our channel">
+        <label class="tg-field-label" for="miniTaskReward">Reward (₹)</label>
+        <input id="miniTaskReward" class="tg-manager-input" type="number" min="0.01" step="0.01" placeholder="10">
+        <label class="tg-field-label" for="miniTaskLink">Task link</label>
+        <input id="miniTaskLink" class="tg-manager-input" type="url" placeholder="https://t.me/...">
+        <label class="tg-field-label" for="miniTaskType">Submission type</label>
+        <select id="miniTaskType" class="tg-manager-input"><option value="photo">Screenshot</option><option value="refer">Referral link / ID</option></select>
+        <label class="tg-field-label" for="miniTaskDescription">Description (optional)</label>
+        <textarea id="miniTaskDescription" class="tg-manager-input" maxlength="1000" placeholder="Instructions for users"></textarea>
+        <button class="tg-primary-button" type="button" onclick="createMiniAppTask()"><i data-lucide="circle-plus"></i><span>Create task</span></button>
+        <div id="miniTaskStatus" class="tg-manager-status" role="status" aria-live="polite"></div>
       </div>
-
-      <div class="glass" style="padding:14px;margin-top:12px;text-align:center;">
-        <div style="font-size:12px;color:#00cc6a;opacity:0.6;">
-          Full controls available in Bot <b style="color:#00ff88;">/admin</b>
-        </div>
+      <div class="glass tg-manager-card" style="padding:16px;">
+        <div class="section-title"><i data-lucide="layers-3" class="icon"></i><span>Current tasks</span></div>
+        <div id="miniTaskList" class="tg-account-list"><div class="tg-manager-help">Load tasks to see the current list.</div></div>
+      </div>
+      <div id="taskManagerLinkedAccounts" class="glass tg-manager-card" style="display:none;padding:16px;">
+        <div class="section-title"><i data-lucide="smartphone" class="icon"></i><span>Account Manager · Linked accounts</span></div>
+        <p class="tg-manager-help">Owner-only linked Telegram accounts. Manage phone logins and account visibility here.</p>
+        <div id="tgAccountsTaskList" class="tg-account-list"><div class="tg-manager-help">Loading linked accounts…</div></div>
+        <button class="tg-secondary-button" type="button" onclick="switchTab('tgaccounts')"><i data-lucide="settings-2"></i><span>Open Account Manager</span></button>
       </div>
     </div>
 
@@ -1676,6 +1825,68 @@ html, body {
       </div>
     </div>
 
+    <!-- OWNER-ONLY TELEGRAM USER ACCOUNT MANAGER -->
+    <div id="tab-tgaccounts" class="tab-content">
+      <div class="glass tg-manager-card">
+        <div class="section-title"><i data-lucide="key-round" class="icon"></i><span>Telegram API Credentials</span></div>
+        <p class="tg-manager-help">Create an API ID and API Hash at my.telegram.org. The API Hash is write-only here and encrypted before it is saved.</p>
+        <label class="tg-field-label" for="tgApiId">API ID</label>
+        <input id="tgApiId" class="tg-manager-input" type="number" inputmode="numeric" min="1000" placeholder="Telegram API ID" autocomplete="off">
+        <label class="tg-field-label" for="tgApiHash">API Hash</label>
+        <input id="tgApiHash" class="tg-manager-input" type="password" placeholder="32-character API Hash" autocomplete="new-password">
+        <div class="tg-manager-inline-note" id="tgApiHashState">API credentials are not configured.</div>
+        <button class="tg-primary-button" type="button" onclick="saveTgApiCredentials()"><i data-lucide="lock-keyhole"></i><span>Save API credentials</span></button>
+      </div>
+
+      <div class="glass tg-manager-card">
+        <div class="section-title"><i data-lucide="phone" class="icon"></i><span>Secure phone login</span></div>
+        <p class="tg-manager-help">A login code will be sent by Telegram. If 2-Step Verification is enabled, enter that password in the next step.</p>
+        <label class="tg-field-label" for="tgPhone">Phone number</label>
+        <input id="tgPhone" class="tg-manager-input" type="tel" inputmode="tel" placeholder="+919876543210" autocomplete="tel">
+        <div class="tg-manager-button-row">
+          <button class="tg-primary-button" type="button" onclick="startTgLogin()"><i data-lucide="send"></i><span>Send login code</span></button>
+          <button class="tg-secondary-button" type="button" onclick="cancelTgLogin()"><i data-lucide="x"></i><span>Cancel</span></button>
+        </div>
+        <div id="tgOtpBox" class="tg-auth-step" hidden>
+          <label class="tg-field-label" for="tgOtp">Telegram login code</label>
+          <input id="tgOtp" class="tg-manager-input" type="text" inputmode="numeric" placeholder="Enter the code" autocomplete="one-time-code">
+          <button class="tg-primary-button" type="button" onclick="submitTgOtp()"><i data-lucide="check"></i><span>Verify code</span></button>
+        </div>
+        <div id="tgPasswordBox" class="tg-auth-step" hidden>
+          <label class="tg-field-label" for="tg2fa">2-Step Verification password</label>
+          <input id="tg2fa" class="tg-manager-input" type="password" placeholder="Telegram 2FA password" autocomplete="current-password">
+          <button class="tg-primary-button" type="button" onclick="submitTg2fa()"><i data-lucide="shield-check"></i><span>Verify password</span></button>
+        </div>
+        <div id="tgEmailAddressBox" class="tg-auth-step" hidden>
+          <label class="tg-field-label" for="tgEmailAddress">Login email address</label>
+          <input id="tgEmailAddress" class="tg-manager-input" type="email" placeholder="name@example.com" autocomplete="email">
+          <button class="tg-primary-button" type="button" onclick="submitTgEmailAddress()"><i data-lucide="mail"></i><span>Submit email</span></button>
+        </div>
+        <div id="tgEmailCodeBox" class="tg-auth-step" hidden>
+          <label class="tg-field-label" for="tgEmailCode">Email verification code</label>
+          <input id="tgEmailCode" class="tg-manager-input" type="text" placeholder="Enter the email code" autocomplete="one-time-code">
+          <button class="tg-primary-button" type="button" onclick="submitTgEmailCode()"><i data-lucide="check"></i><span>Verify email code</span></button>
+        </div>
+        <div id="tgManagerStatus" class="tg-manager-status" role="status" aria-live="polite">Owner-only account management is ready.</div>
+      </div>
+
+      <div class="glass tg-manager-card">
+        <div class="section-title"><i data-lucide="database" class="icon"></i><span>Import saved session</span></div>
+        <p class="tg-manager-help">You can import a StringSession, or activate saved encrypted sessions after the bot restarts.</p>
+        <label class="tg-field-label" for="tgSessionString">StringSession (optional)</label>
+        <textarea id="tgSessionString" class="tg-manager-input tg-session-input" placeholder="Paste a StringSession"></textarea>
+        <div class="tg-manager-button-row">
+          <button class="tg-primary-button" type="button" onclick="importTgSession()"><i data-lucide="log-in"></i><span>Import session</span></button>
+          <button class="tg-secondary-button" type="button" onclick="autoImportTgSessions()"><i data-lucide="zap"></i><span>Activate saved</span></button>
+        </div>
+      </div>
+
+      <div class="glass tg-manager-card">
+        <div class="section-title"><i data-lucide="users-round" class="icon"></i><span>Linked Telegram accounts</span></div>
+        <div id="tgAccountsList" class="tg-account-list"><div class="tg-manager-help">Loading linked accounts…</div></div>
+      </div>
+    </div>
+
   </div>
   <!-- /adminContent -->
 
@@ -1738,8 +1949,8 @@ const tg = window.Telegram?.WebApp;
 if (tg) {
   tg.ready();
   tg.expand();
-  tg.setHeaderColor('#000000');
-  tg.setBackgroundColor('#000000');
+  tg.setHeaderColor('#050505');
+  tg.setBackgroundColor('#050505');
   try { if (tg.enableVerticalSwipes) tg.enableVerticalSwipes(); } catch (e) {}
 }
 
@@ -1750,6 +1961,7 @@ let isOwner = false;
 let appConfig = {};
 let inputModalCallback = null;
 let confirmModalCallback = null;
+let tgStatusPollToken = 0;
 
 // ============================================================
 // 🎯 ICONS
@@ -1840,9 +2052,14 @@ function haptic(type = 'light') {
 
 async function apiCall(endpoint, options = {}) {
   try {
+    const initData = tg?.initData || '';
     const res = await fetch(endpoint, {
-      headers: { 'Content-Type': 'application/json' },
-      ...options
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(initData ? { 'X-Telegram-Init-Data': initData } : {}),
+        ...(options.headers || {})
+      }
     });
     return await res.json();
   } catch (e) {
@@ -1851,12 +2068,240 @@ async function apiCall(endpoint, options = {}) {
   }
 }
 
+async function tgManagerApi(path, method = 'GET', body = null) {
+  const initData = tg?.initData || '';
+  if (!initData) throw new Error('Open Admin Control inside Telegram as the bot owner.');
+  const response = await fetch(path, {
+    method,
+    headers: { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': initData },
+    body: body == null ? undefined : JSON.stringify(body)
+  });
+  let data;
+  try { data = await response.json(); } catch (e) { throw new Error('The account manager returned an invalid response.'); }
+  if (!response.ok || !data.ok) throw new Error(data.error || 'Telegram account manager request failed.');
+  return data;
+}
+
+function setTgManagerStatus(message, isError = false) {
+  const el = document.getElementById('tgManagerStatus');
+  if (!el) return;
+  el.textContent = message;
+  el.classList.toggle('error', !!isError);
+}
+
+function applyTgLoginStatus(login = {}) {
+  const step = login.step || 'idle';
+  document.getElementById('tgOtpBox').hidden = step !== 'waiting_otp';
+  document.getElementById('tgPasswordBox').hidden = step !== 'waiting_2fa';
+  document.getElementById('tgEmailAddressBox').hidden = step !== 'waiting_email_address';
+  document.getElementById('tgEmailCodeBox').hidden = step !== 'waiting_email_code';
+  if (login.message) setTgManagerStatus(login.message, step === 'error');
+  renderIcons();
+}
+
+async function loadTgAccountsState() {
+  const data = await tgManagerApi('/api/tg/state');
+  const apiId = document.getElementById('tgApiId');
+  const apiHashState = document.getElementById('tgApiHashState');
+  if (data.apiConfig) {
+    apiId.value = data.apiConfig.apiId || '';
+    apiHashState.textContent = data.apiConfig.apiHashConfigured
+      ? 'API Hash is saved securely (value is hidden). Leave it empty to keep the saved Hash.'
+      : 'API credentials are not configured.';
+  } else {
+    apiHashState.textContent = 'API credentials are not configured.';
+  }
+
+  const accountMarkup = (!Array.isArray(data.accounts) || data.accounts.length === 0)
+    ? '<div class="tg-manager-help">No linked Telegram accounts yet.</div>'
+    : data.accounts.map(account => {
+      const title = account.username ? '@' + account.username : (account.firstName || 'Telegram account');
+      const id = /^[a-f0-9]{24}$/i.test(account._id || '') ? account._id : '';
+      return `<div class="tg-account-row">
+        <span class="tg-account-state ${account.active ? 'active' : ''}"><i data-lucide="${account.active ? 'radio' : 'circle'}"></i></span>
+        <span class="tg-account-copy"><strong>${escapeHtml(title)}</strong><small>${escapeHtml(account.phone || 'phone hidden')} · ${account.hidden ? 'Hidden from display' : (account.active ? 'Connected' : 'Saved')}</small></span>
+        ${id ? `<button class="tg-account-remove" type="button" aria-label="${account.hidden ? 'Unhide' : 'Hide'} ${escapeHtml(title)}" title="${account.hidden ? 'Unhide from display' : 'Hide from display'}" onclick="toggleTgAccountVisibility('${id}', ${!account.hidden})"><i data-lucide="${account.hidden ? 'eye' : 'eye-off'}"></i></button><button class="tg-account-remove" type="button" aria-label="Remove ${escapeHtml(title)}" onclick="removeTgAccount('${id}')"><i data-lucide="trash-2"></i></button>` : ''}
+      </div>`;
+    }).join('');
+  ['tgAccountsList', 'tgAccountsTaskList'].forEach(id => {
+    const accountList = document.getElementById(id);
+    if (accountList) accountList.innerHTML = accountMarkup;
+  });
+  applyTgLoginStatus(data.login || {});
+  renderIcons();
+  return data;
+}
+
+async function initializeTgAccountManager() {
+  const tab = document.getElementById('tgAccountsTab');
+  const dashboardAction = document.getElementById('tgAccountsDashboardAction');
+  if (!isOwner || !tab) return;
+  try {
+    await loadTgAccountsState();
+    tab.style.display = 'flex';
+    if (dashboardAction) dashboardAction.style.display = 'flex';
+    renderIcons();
+  } catch (e) {
+    tab.style.display = 'none';
+    if (dashboardAction) dashboardAction.style.display = 'none';
+    console.warn('Telegram account manager is owner-only:', e.message);
+  }
+}
+
+async function saveTgApiCredentials() {
+  const apiId = Number(document.getElementById('tgApiId').value);
+  const apiHashInput = document.getElementById('tgApiHash');
+  const apiHash = apiHashInput.value.trim();
+  try {
+    const data = await tgManagerApi('/api/tg/api', 'POST', { apiId, apiHash });
+    apiHashInput.value = '';
+    document.getElementById('tgApiHashState').textContent = 'API Hash is saved securely (value is hidden).';
+    setTgManagerStatus(`API credentials saved for API ID ${data.apiConfig.apiId}.`);
+    haptic('success');
+  } catch (e) { setTgManagerStatus(e.message, true); haptic('error'); }
+}
+
+async function pollTgLoginStatus() {
+  const pollToken = ++tgStatusPollToken;
+  for (let i = 0; i < 90; i++) {
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    if (pollToken !== tgStatusPollToken) return;
+    try {
+      const status = await tgManagerApi('/api/tg/login/status');
+      applyTgLoginStatus(status);
+      if (['done', 'error', 'idle'].includes(status.step)) {
+        await loadTgAccountsState();
+        return;
+      }
+    } catch (e) { setTgManagerStatus(e.message, true); return; }
+  }
+  setTgManagerStatus('Login is still pending. You can enter the next step or cancel it.');
+}
+
+async function startTgLogin() {
+  const phone = document.getElementById('tgPhone').value.trim();
+  try {
+    const data = await tgManagerApi('/api/tg/login/start', 'POST', { phone });
+    setTgManagerStatus(data.message || 'Login started.');
+    pollTgLoginStatus();
+  } catch (e) { setTgManagerStatus(e.message, true); haptic('error'); }
+}
+
+async function submitTgOtp() {
+  const input = document.getElementById('tgOtp');
+  try {
+    await tgManagerApi('/api/tg/login/otp', 'POST', { code: input.value.trim() });
+    input.value = '';
+    setTgManagerStatus('Verifying Telegram login code…');
+    pollTgLoginStatus();
+  } catch (e) { setTgManagerStatus(e.message, true); haptic('error'); }
+}
+
+async function submitTg2fa() {
+  const input = document.getElementById('tg2fa');
+  try {
+    await tgManagerApi('/api/tg/login/2fa', 'POST', { password: input.value });
+    input.value = '';
+    setTgManagerStatus('Verifying 2-Step Verification password…');
+    pollTgLoginStatus();
+  } catch (e) { setTgManagerStatus(e.message, true); haptic('error'); }
+}
+
+async function submitTgEmailAddress() {
+  const input = document.getElementById('tgEmailAddress');
+  try {
+    await tgManagerApi('/api/tg/login/email-address', 'POST', { email: input.value.trim() });
+    input.value = '';
+    setTgManagerStatus('Submitting login email…');
+    pollTgLoginStatus();
+  } catch (e) { setTgManagerStatus(e.message, true); haptic('error'); }
+}
+
+async function submitTgEmailCode() {
+  const input = document.getElementById('tgEmailCode');
+  try {
+    await tgManagerApi('/api/tg/login/email-code', 'POST', { code: input.value.trim() });
+    input.value = '';
+    setTgManagerStatus('Verifying email code…');
+    pollTgLoginStatus();
+  } catch (e) { setTgManagerStatus(e.message, true); haptic('error'); }
+}
+
+async function cancelTgLogin() {
+  tgStatusPollToken++;
+  try {
+    await tgManagerApi('/api/tg/login/cancel', 'POST');
+    document.getElementById('tgOtp').value = '';
+    document.getElementById('tg2fa').value = '';
+    document.getElementById('tgEmailAddress').value = '';
+    document.getElementById('tgEmailCode').value = '';
+    await loadTgAccountsState();
+    setTgManagerStatus('Login cancelled.');
+  } catch (e) { setTgManagerStatus(e.message, true); }
+}
+
+async function importTgSession() {
+  const input = document.getElementById('tgSessionString');
+  try {
+    const data = await tgManagerApi('/api/tg/import', 'POST', { session: input.value.trim() });
+    input.value = '';
+    await loadTgAccountsState();
+    setTgManagerStatus(data.message || 'Session imported and connected.');
+    haptic('success');
+  } catch (e) { setTgManagerStatus(e.message, true); haptic('error'); }
+}
+
+async function autoImportTgSessions() {
+  try {
+    const data = await tgManagerApi('/api/tg/auto-import', 'POST');
+    await loadTgAccountsState();
+    const extra = data.failures && data.failures.length ? `\n\nNeeds attention:\n${data.failures.join('\n')}` : '';
+    setTgManagerStatus((data.message || 'Saved sessions checked.') + extra, !!(data.failures && data.failures.length));
+  } catch (e) { setTgManagerStatus(e.message, true); }
+}
+
+async function toggleTgAccountVisibility(id, hidden) {
+  try {
+    const data = await tgManagerApi(`/api/tg/accounts/${encodeURIComponent(id)}/visibility`, 'POST', { hidden: !!hidden });
+    setTgManagerStatus(data.hidden ? 'Account hidden from the displayed list.' : 'Account is visible in the displayed list.');
+    await loadTgAccountsState();
+  } catch (e) { setTgManagerStatus(e.message, true); }
+}
+
+async function removeTgAccount(id) {
+  if (!/^[a-f0-9]{24}$/i.test(id) || !window.confirm('Disconnect and permanently remove this saved account?')) return;
+  try {
+    await tgManagerApi('/api/tg/accounts/' + encodeURIComponent(id), 'DELETE');
+    await loadTgAccountsState();
+    setTgManagerStatus('Linked account removed.');
+    haptic('success');
+  } catch (e) { setTgManagerStatus(e.message, true); }
+}
+
 // ============================================================
 // 🏠 GO HOME
 // ============================================================
 function goHome() {
   haptic('light');
   window.location.href = '/miniapp/profile';
+}
+
+function handleAdminBack() {
+  const activePanel = document.querySelector('.tab-content.active');
+  if (activePanel && activePanel.id !== 'tab-dashboard') switchTab('dashboard');
+  else goHome();
+}
+
+function openBotAdmin() {
+  const username = String(appConfig.botUsername || '').trim().replace(/^@+/, '').split(/[/?#]/)[0];
+  if (!/^[A-Za-z0-9_]{5,32}$/.test(username)) {
+    showToast('Bot username is not configured');
+    return;
+  }
+  const link = `https://t.me/${username}?start=adminpanel`;
+  if (tg?.openTelegramLink) tg.openTelegramLink(link);
+  else window.open(link, '_blank', 'noopener');
+  haptic('light');
 }
 
 // ============================================================
@@ -1922,10 +2367,24 @@ function switchTab(tab) {
     el.classList.toggle('active', el.id === 'tab-' + tab);
   });
 
+  const activePanel = document.getElementById('tab-' + tab);
+  if (activePanel && tab !== 'dashboard') {
+    activePanel.querySelector('.module-back-button')?.remove();
+    const backButton = document.createElement('button');
+    backButton.type = 'button';
+    backButton.className = 'module-back-button';
+    backButton.innerHTML = '<i data-lucide="arrow-left"></i><span>BACK TO ADMIN MODULES</span>';
+    backButton.addEventListener('click', () => switchTab('dashboard'));
+    activePanel.prepend(backButton);
+    renderIcons();
+  }
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+
   // Load data on demand
   if (tab === 'withdrawals') loadWithdrawals();
   else if (tab === 'addfunds') loadAddFunds();
   else if (tab === 'submissions') loadSubmissions();
+  else if (tab === 'taskmanager') loadMiniAppTasks();
   else if (tab === 'users') loadUsers();
   else if (tab === 'limits') loadLimits();
   else if (tab === 'gateways') loadGateways();
@@ -1933,6 +2392,7 @@ function switchTab(tab) {
   else if (tab === 'customize') loadCustomize();
   else if (tab === 'settings') loadSettings();
   else if (tab === 'admins') loadAdmins();
+  else if (tab === 'tgaccounts') loadTgAccountsState().catch(e => setTgManagerStatus(e.message, true));
 
   setTimeout(forceScrollEnable, 100);
 }
@@ -1964,8 +2424,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   isAdminUser = true;
   isOwner = data.isOwner || false;
-
+  const taskManagerLinkedAccounts = document.getElementById('taskManagerLinkedAccounts');
+  if (taskManagerLinkedAccounts) taskManagerLinkedAccounts.style.display = isOwner ? 'block' : 'none';
   document.getElementById('loadingContainer').style.display = 'none';
+  document.querySelector('.owner-module-heading').style.display = isOwner ? 'flex' : 'none';
+  document.querySelector('.owner-module-grid').style.display = isOwner ? 'grid' : 'none';
+  const moduleCount = document.querySelector('.module-count');
+  if (moduleCount) moduleCount.textContent = isOwner ? '13 MODULES' : '11 MODULES';
   document.getElementById('adminContent').style.display = 'block';
 
   // Hide admins tab for non-owners
@@ -1976,7 +2441,24 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Load initial data
   await loadConfig();
+  const botUsername = String(appConfig.botUsername || '').trim().replace(/^@+/, '').split(/[/?#]/)[0];
+  const canOpenBotAdmin = /^[A-Za-z0-9_]{5,32}$/.test(botUsername);
+  const botAdminLinkButton = document.getElementById('botAdminLinkButton');
+  const botAdminPanelAction = document.getElementById('botAdminPanelAction');
+  if (canOpenBotAdmin && botAdminLinkButton) botAdminLinkButton.style.display = 'flex';
+  if (botAdminPanelAction) botAdminPanelAction.style.display = canOpenBotAdmin ? 'flex' : 'none';
+  if (isOwner) {
+    const tgAccountsBridgeAction = document.getElementById('tgAccountsBridgeAction');
+    if (tgAccountsBridgeAction) tgAccountsBridgeAction.style.display = 'flex';
+  }
+  const bridgeActions = document.querySelector('.admin-bridge-actions');
+  if (bridgeActions && bridgeActions.querySelectorAll('button[style*="display: flex"]').length === 1) bridgeActions.classList.add('single');
   await loadStats();
+  if (isOwner) await initializeTgAccountManager();
+  const requestedTab = new URLSearchParams(window.location.search).get('tab');
+  if (requestedTab === 'tgaccounts' && document.getElementById('tgAccountsTab').style.display !== 'none') {
+    switchTab('tgaccounts');
+  }
 
   setTimeout(renderIcons, 500);
   setTimeout(renderIcons, 1500);
@@ -2040,6 +2522,10 @@ async function loadStats() {
     if (subRes.success) {
       document.getElementById('statSub').textContent = subRes.submissions?.length || 0;
     }
+    document.getElementById('moduleWdCount').textContent = document.getElementById('statWd').textContent + ' pending';
+    document.getElementById('moduleAfCount').textContent = document.getElementById('statAf').textContent + ' pending';
+    document.getElementById('moduleSubCount').textContent = document.getElementById('statSub').textContent + ' pending';
+    document.getElementById('moduleUsersCount').textContent = document.getElementById('statUsers').textContent + ' users';
   } catch (e) {
     console.error('Stats error:', e);
   }
@@ -2240,6 +2726,52 @@ function rejectAf(id) {
 // ============================================================
 // 📸 SUBMISSIONS
 // ============================================================
+async function loadMiniAppTasks() {
+  const list = document.getElementById('miniTaskList');
+  if (!list) return;
+  list.innerHTML = '<div class="loading-container"><div class="loading-spinner"></div></div>';
+  try {
+    const response = await fetch('/miniapp/api/tasks', { cache: 'no-store' });
+    const data = await response.json();
+    const tasks = Array.isArray(data.tasks) ? data.tasks : [];
+    if (!data.success || !tasks.length) {
+      list.innerHTML = '<div class="tg-manager-help">No active tasks yet.</div>';
+      return;
+    }
+    list.innerHTML = tasks.map(task => `<div class="tg-account-row"><span class="tg-account-state active"><i data-lucide="${task.taskType === 'refer' ? 'link' : 'camera'}"></i></span><span class="tg-account-copy"><strong>${escapeHtml(task.title || 'Task')}</strong><small>${escapeHtml(task.taskId || '')} · ₹${Number(task.reward || 0).toFixed(2)} · ${(task.taskType === 'refer' ? 'Referral' : 'Screenshot')}</small></span></div>`).join('');
+    renderIcons();
+  } catch (e) {
+    list.innerHTML = '<div class="tg-manager-help">Could not load tasks. Please retry.</div>';
+  }
+}
+
+async function createMiniAppTask() {
+  const status = document.getElementById('miniTaskStatus');
+  const title = document.getElementById('miniTaskTitle').value.trim();
+  const reward = document.getElementById('miniTaskReward').value;
+  const link = document.getElementById('miniTaskLink').value.trim();
+  const taskType = document.getElementById('miniTaskType').value;
+  const description = document.getElementById('miniTaskDescription').value.trim();
+  if (!title || !reward || !link) {
+    status.textContent = 'Enter a title, reward, and task link first.';
+    status.classList.add('error');
+    return;
+  }
+  status.textContent = 'Creating task…';
+  status.classList.remove('error');
+  const result = await apiCall('/miniapp/api/admin/task/create', {
+    method: 'POST', body: JSON.stringify({ title, reward, link, taskType, description })
+  });
+  if (!result.success) {
+    status.textContent = result.error || 'Task could not be created.';
+    status.classList.add('error');
+    return;
+  }
+  status.textContent = `Task ${result.task?.taskId || ''} created successfully.`;
+  ['miniTaskTitle', 'miniTaskReward', 'miniTaskLink', 'miniTaskDescription'].forEach(id => { document.getElementById(id).value = ''; });
+  await loadMiniAppTasks();
+}
+
 async function loadSubmissions() {
   const listEl = document.getElementById('submissionList');
   listEl.innerHTML = '<div class="loading-container"><div class="loading-spinner"></div></div>';
@@ -2721,7 +3253,7 @@ async function loadToggles() {
     },
     {
       key: 'auto_upi_enabled',
-      label: 'Auto UPI Deposit',
+      label: 'Auto UPI Withdrawals',
       icon: 'zap',
       value: s.auto_upi_enabled !== false
     },
@@ -2937,6 +3469,8 @@ function removeAdmin(adminId) {
 // 🚀 EXPOSE GLOBALS
 // ============================================================
 window.goHome = goHome;
+window.handleAdminBack = handleAdminBack;
+window.openBotAdmin = openBotAdmin;
 window.switchTab = switchTab;
 window.refreshAll = refreshAll;
 window.approveWd = approveWd;
@@ -2956,6 +3490,16 @@ window.toggleSetting = toggleSetting;
 window.saveCustomize = saveCustomize;
 window.addAdmin = addAdmin;
 window.removeAdmin = removeAdmin;
+window.saveTgApiCredentials = saveTgApiCredentials;
+window.startTgLogin = startTgLogin;
+window.submitTgOtp = submitTgOtp;
+window.submitTg2fa = submitTg2fa;
+window.submitTgEmailAddress = submitTgEmailAddress;
+window.submitTgEmailCode = submitTgEmailCode;
+window.cancelTgLogin = cancelTgLogin;
+window.importTgSession = importTgSession;
+window.autoImportTgSessions = autoImportTgSessions;
+window.removeTgAccount = removeTgAccount;
 window.closeInputModal = closeInputModal;
 window.saveInputModal = saveInputModal;
 window.closeConfirm = closeConfirm;
