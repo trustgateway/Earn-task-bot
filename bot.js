@@ -110,6 +110,58 @@ function toSmallCaps(text) {
   return String(text).split('').map(c => map[c.toLowerCase()] || c).join('');
 }
 
+// Apply small caps only to user-visible prose. Protect markup, code, commands,
+// URLs, email/UPI identifiers, Telegram handles, and mixed alphanumeric IDs.
+function toSmallCapsDisplay(value) {
+  var text = String(value == null ? "" : value);
+  var held = [];
+  function hold(part) {
+    var marker = "\uE000" + held.length + "\uE001";
+    held.push(part);
+    return marker;
+  }
+  text = text.replace(/<code\b[^>]*>[\s\S]*?<\/code\s*>|<pre\b[^>]*>[\s\S]*?<\/pre\s*>/gi, hold);
+  text = text.replace(/```[\s\S]*?```|`[^`\n]*`/g, hold);
+  text = text.replace(/<[^>]*>/g, hold);
+  text = text.replace(/(?:https?:\/\/|tg:\/\/|www\.)[^\s<>]+/gi, hold);
+  text = text.replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9._-]+\b/g, hold);
+  text = text.replace(/@[A-Za-z0-9_]{3,}/g, hold);
+  text = text.replace(/\/[A-Za-z][A-Za-z0-9_]*(?:@[A-Za-z0-9_]+)?/g, hold);
+  text = text.replace(/\b(?=[A-Za-z0-9_-]*[A-Za-z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]+\b/g, hold);
+  text = toSmallCaps(text);
+  return text.replace(/\uE000(\d+)\uE001/g, function(_, index) { return held[Number(index)] || ""; });
+}
+
+function convertOutgoingDisplayPayload(value, key) {
+  if (Array.isArray(value)) return value.map(function(item) { return convertOutgoingDisplayPayload(item, ""); });
+  if (!value || typeof value !== "object") {
+    return typeof value === "string" && (key === "text" || key === "caption") ? toSmallCapsDisplay(value) : value;
+  }
+  var prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) return value;
+  var converted = {};
+  Object.keys(value).forEach(function(property) {
+    converted[property] = convertOutgoingDisplayPayload(value[property], property);
+  });
+  return converted;
+}
+
+// Format only Telegram-visible text/captions and button labels at send time.
+bot.api.config.use(async function(prev, method, payload, signal) {
+  var smallCapsEnabled = await getConfig("small_caps_enabled", true).catch(function() { return true; });
+  var outgoingPayload = smallCapsEnabled === true ? convertOutgoingDisplayPayload(payload, "") : payload;
+  return prev(method, outgoingPayload, signal);
+});
+
+function stripTestStyleAdminButton(layout) {
+  if (!Array.isArray(layout)) return [];
+  return layout.filter(function(button) {
+    var name = String(button && button.name || "").toLowerCase().replace(/[^a-z]/g, "");
+    var key = String(button && button.key || "").toLowerCase().replace(/[^a-z]/g, "");
+    return name !== "teststyle" && key !== "teststyle";
+  });
+}
+
 function toCapitalSmallCaps(text) {
   let str = String(text);
   let isFirst = true;
@@ -960,6 +1012,7 @@ const DEFAULT_ADMIN_PANEL_LAYOUT = [
   { name: `🚫 Manage Ban Wallet`, key: "adm_manage_ban_wallet", row: 3, hidden: false, style: "" },
   { name: `💸 Withdraw Status`, key: "adm_wd_status", row: 4, hidden: false, style: "" },
   { name: `💳 Deposit`, key: "adm_deposit", row: 4, hidden: false, style: "" },
+  { name: `👥 Customers Team: Small Caps ON`, key: "adm_text_style_toggle", row: 14, hidden: false, style: "success" },
   { name: `➕ Add Balance`, key: "adm_add_bal", row: 4, hidden: false, style: "" },
   { name: `➖ Remove Balance`, key: "adm_rem_bal", row: 5, hidden: false, style: "" },
   { name: `⚡ Manage Your Channels`, key: "adm_manage_channels", row: 5, hidden: false, style: "" },
@@ -1211,7 +1264,7 @@ async function getActiveKeyboardLayout() {
 }
 
 async function getActiveAdminPanelLayout() {
-  let layout = configCache.data["admin_panel_layout"] || DEFAULT_ADMIN_PANEL_LAYOUT;
+  let layout = stripTestStyleAdminButton(configCache.data["admin_panel_layout"] || DEFAULT_ADMIN_PANEL_LAYOUT);
   return layout.filter(b => !b.hidden);
 }
 
@@ -1947,7 +2000,9 @@ bot.callbackQuery(/^ibc_set_/, async function(ctx) {
 bot.callbackQuery("adm_panel_custom", async function(ctx) {
   ctx.answerCallbackQuery().catch(function() { });
   if (!(await isAdmin(ctx.from.id))) return;
-  var layout = configCache.data["admin_panel_layout"] || DEFAULT_ADMIN_PANEL_LAYOUT;
+  var rawLayout = configCache.data["admin_panel_layout"] || DEFAULT_ADMIN_PANEL_LAYOUT;
+  var layout = stripTestStyleAdminButton(rawLayout);
+  if (layout.length !== rawLayout.length) { configCache.data["admin_panel_layout"] = layout; await setConfig("admin_panel_layout", layout); }
   var text = "<b>Admin Panel Customizing</b>\n\n\uD83D\uDC47 Manage admin panel buttons:";
   var kb = new InlineKeyboard();
   for (var i = 0; i < layout.length; i++) {
@@ -4180,6 +4235,14 @@ bot.callbackQuery(/^upi_reason_/, async (ctx) => {
   await ctx.api.sendMessage(ctx.from.id, "Send the rejection reason for request " + id + ":").catch(() => { });
 });
 
+bot.callbackQuery("adm_text_style_toggle", async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  var currentlyEnabled = (await getConfig("small_caps_enabled", true)) === true;
+  await setConfig("small_caps_enabled", !currentlyEnabled);
+  await ctx.answerCallbackQuery({ text: !currentlyEnabled ? "Small caps enabled" : "Small caps disabled" }).catch(() => { });
+  await sendAdminPanel(ctx, true);
+});
+
 bot.callbackQuery("admin", async (ctx) => {
   ctx.answerCallbackQuery().catch(() => { });
   if (!(await isAdmin(ctx.from.id))) return;
@@ -4214,8 +4277,13 @@ async function sendAdminPanel(ctx, edit) {
     "\uD83D\uDC65 <b>Users:</b> " + userCount + " | \uD83D\uDC51 <b>Admins:</b> " + activeAdmins + "\n\n" +
     "\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501";
   var freshConfig = await Config.findOne({ key: "admin_panel_layout" }).lean();
-  var layout = (freshConfig && freshConfig.value) ? freshConfig.value.slice() : DEFAULT_ADMIN_PANEL_LAYOUT.slice();
+  var rawLayout = (freshConfig && freshConfig.value) ? freshConfig.value.slice() : DEFAULT_ADMIN_PANEL_LAYOUT.slice();
+  var layout = stripTestStyleAdminButton(rawLayout);
+  if (layout.length !== rawLayout.length) await setConfig("admin_panel_layout", layout);
   if (!layout.some(function(b) { return b.key === "adm_deposit"; })) layout.push({ name: "💳 Deposit", key: "adm_deposit", row: 4, hidden: false, style: "" });
+  if (!layout.some(function(b) { return b.key === "adm_text_style_toggle"; })) layout.push({ name: "👥 Customers Team: Small Caps ON", key: "adm_text_style_toggle", row: 14, hidden: false, style: "success" });
+  else layout.forEach(function(b) { if (b.key === "adm_text_style_toggle") b.hidden = false; });
+  var smallCapsEnabled = (await getConfig("small_caps_enabled", true)) === true;
   configCache.data["admin_panel_layout"] = layout;
   var visibleLayout = layout.filter(function(b) { return !b.hidden; });
   var rawButtons = [];
@@ -4224,7 +4292,10 @@ async function sendAdminPanel(ctx, edit) {
     var rowButtons = visibleLayout.filter(function(b) { return b.row === r; });
     if (rowButtons.length > 0) {
       var row = rowButtons.map(function(btn) {
-        var b = { text: btn.name, callback_data: btn.key };
+        var buttonLabel = btn.key === "adm_text_style_toggle"
+          ? "👥 Customers Team: Small Caps " + (smallCapsEnabled ? "ON · tap to turn OFF" : "OFF · tap to turn ON")
+          : btn.name;
+        var b = { text: buttonLabel, callback_data: btn.key };
         if (btn.style && ["primary", "success", "danger"].indexOf(btn.style) >= 0) b.style = btn.style;
         return b;
       });
