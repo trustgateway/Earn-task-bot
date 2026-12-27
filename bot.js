@@ -913,14 +913,6 @@ const gatewaySchema = new mongoose.Schema({
 });
 const Gateway = mongoose.models.Gateway || mongoose.model("Gateway", gatewaySchema);
 
-const gatewayAdminSessionSchema = new mongoose.Schema({
-  adminId: { type: Number, required: true, unique: true },
-  step: { type: String, required: true },
-  gatewayName: { type: String, default: "" },
-  updatedAt: { type: Date, default: Date.now }
-});
-const GatewayAdminSession = mongoose.models.GatewayAdminSession || mongoose.model("GatewayAdminSession", gatewayAdminSessionSchema);
-
 const autoUpiSchema = new mongoose.Schema({
   gatewayId: { type: String, required: true, unique: true },
   name: { type: String, required: true },
@@ -2331,8 +2323,6 @@ async function renderWithdrawalStep(ctx) {
 bot.callbackQuery("adm_gateway_list", async (ctx) => {
   ctx.answerCallbackQuery().catch(() => { });
   if (!(await isAdmin(ctx.from.id))) return;
-  delete userState[ctx.from.id];
-  await GatewayAdminSession.deleteOne({ adminId: ctx.from.id }).catch(() => { });
   await renderGatewayMenu(ctx);
 });
 
@@ -2342,7 +2332,7 @@ async function renderGatewayMenu(ctx) {
   var active = gateways.filter(function(g) { return g.isActive; }).length;
   var bodyText = "Total: " + total + " | 🟢 ON: " + active + "\n\n";
   if (total === 0) bodyText += "No gateways configured.";
-  else gateways.forEach(function(g, i) { bodyText += (i + 1) + ". 🌐 " + escapeHtml(g.name) + "\n   " + (g.isActive ? "🟢 ON" : "🔴 OFF") + "\n   🔗 " + escapeHtml(String(g.url_template || g.url || "").substring(0, 35)) + "...\n\n"; });
+  else gateways.forEach(function(g, i) { bodyText += (i + 1) + ". 🌐 " + g.name + "\n   " + (g.isActive ? "🟢 ON" : "🔴 OFF") + "\n   🔗 " + (g.url_template || g.url).substring(0, 35) + "...\n\n"; });
   var kb = new InlineKeyboard().row({ text: "Add New Gateway", callback_data: "gw_add_new", style: "success" });
   for (var i = 0; i < gateways.length; i++) { var icon = gateways[i].isActive ? "🟢" : "🔴"; kb.row({ text: icon + " " + gateways[i].name, callback_data: "gw_view_" + gateways[i].name, style: "primary" }); }
   kb.row({ text: "Back", callback_data: "adm_gateway_menu", style: "primary" });
@@ -2353,20 +2343,17 @@ bot.callbackQuery("gw_add_new", async (ctx) => {
   ctx.answerCallbackQuery().catch(() => { });
   if (!(await isAdmin(ctx.from.id))) return;
   userState[ctx.from.id] = "GW_WAIT_NAME_V2";
-  GatewayAdminSession.findOneAndUpdate({ adminId: ctx.from.id }, { $set: { step: "name", gatewayName: "", updatedAt: new Date() } }, { upsert: true, setDefaultsOnInsert: true }).catch(function(error) { console.error("Gateway add session save failed:", error && error.message || error); });
-  await ctx.editMessageText("🏦 Add New Gateway\n\n📝 Send a unique Gateway Name:", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "adm_gateway_list", style: "danger" }]] } }).catch(() => { });
+  await ctx.editMessageText("🏦 Add New Gateway\n\n📝 Send Gateway Name:", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "adm_gateway_list", style: "danger" }]] } }).catch(() => { });
 });
 
 bot.callbackQuery(/^gw_view_/, async (ctx) => {
   ctx.answerCallbackQuery().catch(() => { });
   if (!(await isAdmin(ctx.from.id))) return;
-  delete userState[ctx.from.id];
-  await GatewayAdminSession.deleteOne({ adminId: ctx.from.id }).catch(() => { });
   var name = ctx.callbackQuery.data.replace("gw_view_", "");
   var gw = await Gateway.findOne({ name }).lean();
   if (!gw) return ctx.answerCallbackQuery({ text: "Not found", show_alert: true }).catch(() => { });
   var urlShow = gw.url_template || gw.url || "";
-  var bodyText = "URL:\n<code>" + escapeHtml(urlShow) + "</code>\n\nStatus: " + (gw.isActive ? "🟢 ON" : "🔴 OFF") + "\nMin: " + RUPEE + (gw.minAmount || 0) + "\nMax: " + RUPEE + (gw.maxAmount || 0) + "\nTax Slabs: " + (gw.taxSlabs || []).length + "\nPayout: " + escapeHtml(gw.payoutChannel || "Default") + "\n\nCreated: " + formatDateTime(gw.createdAt);
+  var bodyText = "URL:\n<code>" + urlShow + "</code>\n\nStatus: " + (gw.isActive ? "🟢 ON" : "🔴 OFF") + "\nMin: " + RUPEE + (gw.minAmount || 0) + "\nMax: " + RUPEE + (gw.maxAmount || 0) + "\nTax Slabs: " + (gw.taxSlabs || []).length + "\nPayout: " + (gw.payoutChannel || "Default") + "\n\nCreated: " + formatDateTime(gw.createdAt);
   var kb = new InlineKeyboard()
     .row({ text: "Edit Settings", callback_data: "gw_edit_" + gw.name, style: "primary" })
     .row({ text: "Set Tax Slabs", callback_data: "tax_edit_gw_" + gw.name, style: "success" })
@@ -6198,24 +6185,8 @@ bot.on("message:text", async (ctx, next) => {
     var text = ctx.message.text.trim();
     var userId = ctx.from.id;
     var state = userState[userId];
-    if (!state && await isAdmin(userId)) {
-      try {
-        var savedGatewaySession = await GatewayAdminSession.findOne({ adminId: userId }).lean();
-        if (savedGatewaySession && Date.now() - new Date(savedGatewaySession.updatedAt || 0).getTime() < 30 * 60 * 1000) {
-          state = savedGatewaySession.step === "url" && savedGatewaySession.gatewayName
-            ? "GW_WAIT_URL_V2_" + savedGatewaySession.gatewayName
-            : (savedGatewaySession.step === "name" ? "GW_WAIT_NAME_V2" : "");
-          if (state) userState[userId] = state;
-        } else if (savedGatewaySession) {
-          await GatewayAdminSession.deleteOne({ adminId: userId });
-        }
-      } catch (sessionError) {
-        console.error("Gateway add session lookup failed:", sessionError && sessionError.message || sessionError);
-      }
-    }
     if (text === toSmallCaps("Cancel") || text === "❌ Cancel" || text.toLowerCase() === "cancel") {
       delete userState[userId];
-      await GatewayAdminSession.deleteOne({ adminId: userId }).catch(() => { });
       if (global.quickPayCache) delete global.quickPayCache[userId];
       await ctx.reply("Cancelled", { reply_markup: await buildKeyboardFromLayout(userId), parse_mode: "HTML" }).catch(() => { });
       return;
@@ -6228,7 +6199,6 @@ bot.on("message:text", async (ctx, next) => {
     }
     if (text.toLowerCase() === "back" || text === "⬅️ Back") {
       delete userState[userId];
-      await GatewayAdminSession.deleteOne({ adminId: userId }).catch(() => { });
       if (global.quickPayCache) delete global.quickPayCache[userId];
       await ctx.reply("Back to menu", { reply_markup: await buildKeyboardFromLayout(userId), parse_mode: "HTML" }).catch(() => { });
       return;
@@ -7018,54 +6988,21 @@ async function handleAdminTextInput(ctx, text, userId, state) {
     if (state === "EDIT_START_URL") { delete userState[userId]; var inpu = text.trim(); if (!inpu) { await ctx.reply("❌ Invalid!").catch(() => { }); return true; } await setConfig("welcome_channel_link", inpu); var l = convertOwnerLink(inpu); await ctx.reply("✅ Link URL Updated!\n\n🔗 " + l, { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "adm_start_edit", style: "primary" }]] } }).catch(() => { }); return true; }
     if (state === "SUPPORT_SET") { delete userState[userId]; var input6 = text.trim(); if (!isValidTelegramID(input6)) { await ctx.reply("❌ INVALID INPUT!", { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "adm_support", style: "primary" }]] } }).catch(() => { }); return true; } await setConfig("support_username", input6); var l2 = convertOwnerLink(input6); await ctx.reply("✅ Customer Support Set!\n\n🔗 " + l2, { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "adm_support", style: "primary" }]] } }).catch(() => { }); return true; }
     if (state === "GW_WAIT_NAME_V2") {
-      var gwName3 = text.trim().toUpperCase().replace(/\s+/g, "_").replace(/[^A-Z0-9_-]/g, "_");
-      if (gwName3.length < 2 || gwName3.length > 48) { await ctx.reply("❌ Name must be 2–48 letters/numbers. You can use spaces, dashes, or underscores.").catch(() => { }); return true; }
-      var nameAck = await ctx.reply("⏳ Checking gateway name…").catch(() => null);
-      var existing;
-      try {
-        existing = await Gateway.findOne({ name: gwName3 });
-      } catch (lookupError) {
-        console.error("Gateway name lookup failed:", lookupError && lookupError.message || lookupError);
-        var lookupFailText = "❌ Could not check the gateway name right now. Please try again.";
-        if (nameAck) await ctx.api.editMessageText(ctx.chat.id, nameAck.message_id, lookupFailText).catch(async function() { await ctx.reply(lookupFailText).catch(() => { }); });
-        else await ctx.reply(lookupFailText).catch(() => { });
-        return true;
-      }
-      if (existing) {
-        var duplicateText = "❌ <b>" + escapeHtml(gwName3) + "</b> already exists. Each gateway needs a unique name. Send a different name to add another one.";
-        await GatewayAdminSession.updateOne({ adminId: userId }, { $set: { step: "name", gatewayName: "", updatedAt: new Date() } }).catch(() => { });
-        if (nameAck) await ctx.api.editMessageText(ctx.chat.id, nameAck.message_id, duplicateText, { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "adm_gateway_list", style: "danger" }]] } }).catch(async function() { await ctx.reply(duplicateText, { parse_mode: "HTML" }).catch(() => { }); });
-        else await ctx.reply(duplicateText, { parse_mode: "HTML" }).catch(() => { });
-        return true;
-      }
-      await GatewayAdminSession.findOneAndUpdate({ adminId: userId }, { $set: { step: "url", gatewayName: gwName3, updatedAt: new Date() } }, { upsert: true, setDefaultsOnInsert: true }).catch(function(error) { console.error("Gateway URL step save failed:", error && error.message || error); });
+      var gwName3 = text.toUpperCase().replace(/\s+/g, "_");
+      if (gwName3.length < 2) { await ctx.reply("❌ Name too short!").catch(() => { }); return true; }
+      var existing = await Gateway.findOne({ name: gwName3 });
+      if (existing) { delete userState[userId]; await ctx.reply("❌ Gateway already exists!", { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "adm_gateway_list", style: "primary" }]] } }).catch(() => { }); return true; }
       userState[userId] = "GW_WAIT_URL_V2_" + gwName3;
-      var nextPrompt = "✅ Name: <b>" + escapeHtml(gwName3) + "</b>\n\n🔗 Paste the payout gateway URL template. You can add more gateways later with different names:";
-      if (nameAck) await ctx.api.editMessageText(ctx.chat.id, nameAck.message_id, nextPrompt, { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "adm_gateway_list", style: "danger" }]] } }).catch(async function() { await ctx.reply(nextPrompt, { parse_mode: "HTML" }).catch(() => { }); });
-      else await ctx.reply(nextPrompt, { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "adm_gateway_list", style: "danger" }]] } }).catch(() => { });
+      await ctx.reply("✅ Name: <b>" + gwName3 + "</b>\n\n🔗 Paste Your Gateway URL:", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "adm_gateway_list", style: "danger" }]] } }).catch(() => { });
       return true;
     }
     if (state.indexOf("GW_WAIT_URL_V2_") === 0) {
       var gwName4 = state.replace("GW_WAIT_URL_V2_", "");
-      var gatewayUrl = text.trim();
-      var parsedGatewayUrl;
-      try { parsedGatewayUrl = new URL(gatewayUrl); } catch (_) { parsedGatewayUrl = null; }
-      if (!parsedGatewayUrl || (parsedGatewayUrl.protocol !== "http:" && parsedGatewayUrl.protocol !== "https:")) { await ctx.reply("❌ Send a valid HTTP or HTTPS gateway URL. You can try again or cancel.").catch(() => { }); return true; }
-      try {
-        await Gateway.create({ name: gwName4, url: gatewayUrl, url_template: gatewayUrl, isActive: true, minAmount: 0, maxAmount: 0, taxPercent: 0, taxSlabs: [], createdBy: userId });
-      } catch (createErr) {
-        if (createErr && createErr.code === 11000) { userState[userId] = "GW_WAIT_NAME_V2"; await GatewayAdminSession.updateOne({ adminId: userId }, { $set: { step: "name", gatewayName: "", updatedAt: new Date() } }).catch(() => { }); await ctx.reply("❌ That gateway name was just added by another admin. Send a different unique name to continue.").catch(() => { }); return true; }
-        console.error("Gateway creation failed:", createErr && createErr.message || createErr);
-        await ctx.reply("❌ Gateway could not be saved. Please retry the URL or cancel.").catch(() => { });
-        return true;
-      }
+      if (text.indexOf("http://") !== 0 && text.indexOf("https://") !== 0) { await ctx.reply("❌ URL must start with http", { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "adm_gateway_list", style: "primary" }]] } }).catch(() => { }); return true; }
       delete userState[userId];
-      await GatewayAdminSession.deleteOne({ adminId: userId }).catch(() => { });
+      await Gateway.create({ name: gwName4, url: text.trim(), url_template: text.trim(), isActive: true, minAmount: 0, maxAmount: 0, taxPercent: 0, taxSlabs: [], createdBy: userId });
       await logAdminAction(userId, ctx.from.first_name || "Admin", "Gateway Added", gwName4, 0, null);
-      var gatewayCount = null;
-      try { gatewayCount = await Gateway.countDocuments({}); } catch (countError) { console.error("Gateway count failed:", countError && countError.message || countError); }
-      var gatewayCountText = Number.isFinite(gatewayCount) ? "Configured gateways: " + gatewayCount + ". " : "";
-      await ctx.reply("✅ Gateway Created!\n\n📛 <b>" + escapeHtml(gwName4) + "</b>\n🟢 ON\n\n" + gatewayCountText + "You can add another with a different name.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "➕ Add Another Gateway", callback_data: "gw_add_new", style: "success" }], [{ text: "View Gateway List", callback_data: "adm_gateway_list", style: "primary" }]] } }).catch(() => { });
+      await ctx.reply("✅ Gateway Created!\n\n📛 " + gwName4 + "\n🟢 ON", { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "adm_gateway_list", style: "primary" }]] } }).catch(() => { });
       return true;
     }
     if (state.indexOf("GW_EDIT_URL_") === 0) {
