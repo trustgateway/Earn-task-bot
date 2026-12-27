@@ -907,14 +907,19 @@ const gatewaySchema = new mongoose.Schema({
   taxPercent: { type: Number, default: 0 },
   taxSlabs: { type: Array, default: [] },
   payoutChannel: { type: String, default: "" },
-  statusEndpointUrl: { type: String, default: "" },
-  statusTokenEncrypted: { type: String, default: "" },
-  statusNumberField: { type: String, default: "number" },
   createdBy: { type: Number, default: null },
   updatedAt: { type: Date, default: Date.now },
   createdAt: { type: Date, default: Date.now }
 });
 const Gateway = mongoose.models.Gateway || mongoose.model("Gateway", gatewaySchema);
+
+const gatewayAdminSessionSchema = new mongoose.Schema({
+  adminId: { type: Number, required: true, unique: true },
+  step: { type: String, required: true },
+  gatewayName: { type: String, default: "" },
+  updatedAt: { type: Date, default: Date.now }
+});
+const GatewayAdminSession = mongoose.models.GatewayAdminSession || mongoose.model("GatewayAdminSession", gatewayAdminSessionSchema);
 
 const autoUpiSchema = new mongoose.Schema({
   gatewayId: { type: String, required: true, unique: true },
@@ -1325,44 +1330,6 @@ async function notifyPayoutFailure(bot, channels, userId, amount, payoutAmount, 
   }
 }
 
-function normalizeGatewayStatus(httpOk, payload, rawText) {
-  if (!httpOk) return "failed";
-  var fields = [];
-  if (payload && typeof payload === "object") {
-    [payload.status, payload.state, payload.message].forEach(function(value) {
-      if (value !== undefined && value !== null) fields.push(String(value));
-    });
-    if (typeof payload.success === "boolean") fields.push(payload.success ? "success" : "failed");
-    else if (payload.success !== undefined && payload.success !== null) fields.push(String(payload.success));
-  } else if (rawText) fields.push(String(rawText));
-  var text = fields.join(" ").toLowerCase();
-  if (/(success|successful|successfully|paid|completed|approved|ok|true)/.test(text) && !/(fail|error|reject|declined|invalid)/.test(text)) return "success";
-  if (/(pending|processing|queued|in_progress|in progress)/.test(text)) return "pending";
-  return "failed";
-}
-
-async function requestAndCheckStatus(opts) {
-  if (!opts.endpointUrl || !opts.token) throw new Error("endpointUrl and token are required.");
-  var url = new URL(opts.endpointUrl);
-  if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("Status API URL must use HTTP or HTTPS.");
-  url.searchParams.set("token", String(opts.token));
-  url.searchParams.set(String(opts.numberField || "number"), String(opts.number == null ? "" : opts.number).trim());
-  url.searchParams.set("amount", String(opts.amount == null ? "" : opts.amount).trim());
-  var controller = new AbortController();
-  var timer = setTimeout(function() { controller.abort(); }, Number(opts.timeoutMs) || 15000);
-  try {
-    var response = await fetch(url.toString(), { method: "GET", signal: controller.signal, redirect: "error" });
-    var rawText = await response.text();
-    var payload = rawText;
-    try { payload = JSON.parse(rawText); } catch (_) { }
-    return { status: normalizeGatewayStatus(response.ok, payload, rawText), httpStatus: response.status, raw: payload };
-  } catch (err) {
-    return { status: "failed", httpStatus: 0, error: err && err.name === "AbortError" ? "timeout" : String(err && err.message || err) };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 async function processGatewayPayout(opts) {
   try {
     var bot = opts.bot;
@@ -1373,14 +1340,13 @@ async function processGatewayPayout(opts) {
     var wallet = opts.wallet;
     var channelList = opts.channelList || [];
     var urlTemplate = gatewayInfo.url_template || gatewayInfo.url || "";
-    var orderId = "WD" + Date.now();
     var finalUrl = urlTemplate
       .replace(/{wallet}/g, encodeURIComponent(wallet))
       .replace(/{number}/g, encodeURIComponent(wallet))
       .replace(/{amount}/g, encodeURIComponent(payoutAmount))
       .replace(/{userId}/g, encodeURIComponent(userId))
-      .replace(/{orderId}/g, encodeURIComponent(orderId))
-      .replace(/{txnId}/g, encodeURIComponent("TXN" + orderId.slice(2)))
+      .replace(/{orderId}/g, encodeURIComponent("WD" + Date.now()))
+      .replace(/{txnId}/g, encodeURIComponent("TXN" + Date.now()))
       .replace(/{timestamp}/g, encodeURIComponent(Date.now()));
     var response, resData;
     try {
@@ -1407,39 +1373,6 @@ async function processGatewayPayout(opts) {
         else if (/success|completed|done|paid|processed|ok/i.test(resData)) isSuccess = true;
       }
     } catch (parseErr) { }
-    var checkedStatusRaw = "";
-    if (gatewayInfo.statusEndpointUrl && gatewayInfo.statusTokenEncrypted) {
-      var statusResult;
-      try {
-        statusResult = await requestAndCheckStatus({
-          endpointUrl: gatewayInfo.statusEndpointUrl,
-          token: decryptTgSecret(gatewayInfo.statusTokenEncrypted, "gateway-status-api:" + gatewayInfo.name),
-          numberField: gatewayInfo.statusNumberField || "number",
-          number: wallet,
-          amount: payoutAmount,
-          timeoutMs: 15000
-        });
-      } catch (statusError) {
-        statusResult = { status: "failed", httpStatus: 0, error: statusError.message };
-      }
-      try { checkedStatusRaw = JSON.stringify(statusResult.raw === undefined ? statusResult : statusResult.raw).slice(0, 2000); }
-      catch (_) { checkedStatusRaw = String(statusResult.status || "failed"); }
-      var statusTxn = statusResult.raw && typeof statusResult.raw === "object" && (statusResult.raw.txn_id || statusResult.raw.transaction_id || statusResult.raw.order_id || statusResult.raw.txnNumber);
-      if (statusTxn) txnNumber = String(statusTxn);
-      if (statusResult.error || !statusResult.httpStatus || statusResult.httpStatus < 200 || statusResult.httpStatus >= 400) {
-        var unknownStatusReason = "Could not verify payout status: " + (statusResult.error || ("HTTP " + statusResult.httpStatus));
-        return { status: "pending", message: unknownStatusReason, txnNumber: txnNumber || orderId, rawResponse: checkedStatusRaw };
-      }
-      if (statusResult.status === "pending") {
-        return { status: "pending", message: "Gateway reports that the payout is still pending", txnNumber: txnNumber || orderId, rawResponse: checkedStatusRaw };
-      }
-      if (statusResult.status === "failed") {
-        var statusFailMessage = "Gateway status API reports payout failed";
-        await notifyPayoutFailure(bot, channelList, userId, amount, payoutAmount, "Gateway", gatewayInfo.name, statusFailMessage);
-        return { status: "failed", message: statusFailMessage, txnNumber: txnNumber || orderId, rawResponse: checkedStatusRaw };
-      }
-      isSuccess = statusResult.status === "success";
-    }
     if (!isSuccess) {
       var errMsg = 'Gateway declined';
       if (response.data && response.data.message) errMsg = response.data.message;
@@ -1468,7 +1401,7 @@ async function processGatewayPayout(opts) {
     for (var i = 0; i < channelList.length; i++) {
       if (channelList[i]) try { await bot.api.sendMessage(channelList[i], msg, { parse_mode: "HTML" }).catch(function() { }); } catch (e) { }
     }
-    return { status: 'success', txnNumber: txnNumber || generateTxnNumber(), rawResponse: checkedStatusRaw || resData };
+    return { status: 'success', txnNumber: txnNumber || generateTxnNumber(), rawResponse: resData };
   } catch (e) {
     await notifyPayoutFailure(opts.bot, opts.channelList || [], opts.userId, opts.amount, opts.payoutAmount, "Gateway", opts.gatewayInfo && opts.gatewayInfo.name, e.message);
     return { status: 'error', message: e.message };
@@ -2399,6 +2332,7 @@ bot.callbackQuery("adm_gateway_list", async (ctx) => {
   ctx.answerCallbackQuery().catch(() => { });
   if (!(await isAdmin(ctx.from.id))) return;
   delete userState[ctx.from.id];
+  await GatewayAdminSession.deleteOne({ adminId: ctx.from.id }).catch(() => { });
   await renderGatewayMenu(ctx);
 });
 
@@ -2419,21 +2353,22 @@ bot.callbackQuery("gw_add_new", async (ctx) => {
   ctx.answerCallbackQuery().catch(() => { });
   if (!(await isAdmin(ctx.from.id))) return;
   userState[ctx.from.id] = "GW_WAIT_NAME_V2";
-  await ctx.editMessageText("🏦 Add New Gateway\n\n📝 Send Gateway Name:", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "adm_gateway_list", style: "danger" }]] } }).catch(() => { });
+  GatewayAdminSession.findOneAndUpdate({ adminId: ctx.from.id }, { $set: { step: "name", gatewayName: "", updatedAt: new Date() } }, { upsert: true, setDefaultsOnInsert: true }).catch(function(error) { console.error("Gateway add session save failed:", error && error.message || error); });
+  await ctx.editMessageText("🏦 Add New Gateway\n\n📝 Send a unique Gateway Name:", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "adm_gateway_list", style: "danger" }]] } }).catch(() => { });
 });
 
 bot.callbackQuery(/^gw_view_/, async (ctx) => {
   ctx.answerCallbackQuery().catch(() => { });
   if (!(await isAdmin(ctx.from.id))) return;
   delete userState[ctx.from.id];
+  await GatewayAdminSession.deleteOne({ adminId: ctx.from.id }).catch(() => { });
   var name = ctx.callbackQuery.data.replace("gw_view_", "");
   var gw = await Gateway.findOne({ name }).lean();
   if (!gw) return ctx.answerCallbackQuery({ text: "Not found", show_alert: true }).catch(() => { });
   var urlShow = gw.url_template || gw.url || "";
-  var bodyText = "URL:\n<code>" + escapeHtml(urlShow) + "</code>\n\nStatus: " + (gw.isActive ? "🟢 ON" : "🔴 OFF") + "\nMin: " + RUPEE + (gw.minAmount || 0) + "\nMax: " + RUPEE + (gw.maxAmount || 0) + "\nTax Slabs: " + (gw.taxSlabs || []).length + "\nPayout: " + escapeHtml(gw.payoutChannel || "Default") + "\nStatus API: " + (gw.statusEndpointUrl && gw.statusTokenEncrypted ? "✅ Configured (" + escapeHtml(gw.statusNumberField || "number") + ")" : "Not configured") + "\n\nCreated: " + formatDateTime(gw.createdAt);
+  var bodyText = "URL:\n<code>" + escapeHtml(urlShow) + "</code>\n\nStatus: " + (gw.isActive ? "🟢 ON" : "🔴 OFF") + "\nMin: " + RUPEE + (gw.minAmount || 0) + "\nMax: " + RUPEE + (gw.maxAmount || 0) + "\nTax Slabs: " + (gw.taxSlabs || []).length + "\nPayout: " + escapeHtml(gw.payoutChannel || "Default") + "\n\nCreated: " + formatDateTime(gw.createdAt);
   var kb = new InlineKeyboard()
     .row({ text: "Edit Settings", callback_data: "gw_edit_" + gw.name, style: "primary" })
-    .row({ text: gw.statusEndpointUrl ? "Edit Status API" : "Configure Status API", callback_data: "gw_status_api_" + gw.name, style: "primary" })
     .row({ text: "Set Tax Slabs", callback_data: "tax_edit_gw_" + gw.name, style: "success" })
     .row({ text: "Set Payout Channel", callback_data: "gw_set_payout_" + gw.name, style: "primary" })
     .row({ text: gw.isActive ? "Turn OFF" : "Turn ON", callback_data: "gw_toggle_" + gw.name, style: gw.isActive ? "danger" : "success" })
@@ -2497,17 +2432,6 @@ bot.callbackQuery(/^gw_edit_url_/, async (ctx) => {
   userState[ctx.from.id] = "GW_EDIT_URL_" + name;
   var gw = await Gateway.findOne({ name }).lean();
   await ctx.editMessageText("<b>Edit Gateway URL</b>\n\n📛 " + name + "\n\nCurrent:\n<code>" + gw.url + "</code>\n\nSend new URL template:", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "gw_view_" + name, style: "danger" }]] } }).catch(() => { });
-});
-
-bot.callbackQuery(/^gw_status_api_/, async (ctx) => {
-  ctx.answerCallbackQuery().catch(() => { });
-  if (!(await isAdmin(ctx.from.id))) return;
-  var name = ctx.callbackQuery.data.replace("gw_status_api_", "");
-  var gw = await Gateway.findOne({ name }).lean();
-  if (!gw) return ctx.answerCallbackQuery({ text: "Gateway not found", show_alert: true }).catch(() => { });
-  userState[ctx.from.id] = "GW_STATUS_API_" + name;
-  var existing = gw.statusEndpointUrl ? "\n\nCurrently configured: <code>" + escapeHtml(gw.statusEndpointUrl) + "</code>\nNumber field: <code>" + escapeHtml(gw.statusNumberField || "number") + "</code>" : "";
-  await ctx.editMessageText("<b>Configure Gateway Status API</b>\n\nSend one line in this format:\n<code>https://gateway.example/api.php | YOUR_TOKEN | number</code>\n\nThe third value is optional and defaults to <code>number</code>. The status request uses the payout destination as its number and the net payout amount as amount. Send <code>/disable</code> to remove status checking." + existing, { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "gw_view_" + name, style: "danger" }]] } }).catch(() => { });
 });
 
 bot.callbackQuery(/^gw_set_payout_/, async (ctx) => {
@@ -5703,23 +5627,6 @@ bot.callbackQuery(/^gw_conf_yes_/, async (ctx) => {
       await ctx.api.editMessageText(chatId, msgId, successMsg, { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "✅ Check Status", url: receiptUrl, style: "success" }]] } }).catch(() => { });
       var restoreKb = await buildKeyboardFromLayout(userId);
       await ctx.reply(" ", { reply_markup: restoreKb }).then(function(m) { return ctx.api.deleteMessage(chatId, m.message_id).catch(() => { }); }).catch(() => { });
-    } else if (result.status === "pending") {
-      var pendingTime = new Date();
-      var pendingTxn = result.txnNumber || generateTxnNumber();
-      await Withdrawal.create({
-        withdrawalId: withdrawalId, userId: userId, userWithdrawalCount: userWithdrawalCount,
-        amount: amount, method: gwName, details: wallet, status: "Pending", isGateway: true,
-        gatewayName: gateway.name, gatewayResponse: result.rawResponse || result.message || "",
-        txnNumber: pendingTxn, taxAmount: taxAmount, netAmount: payoutAmount,
-        oldBalance: oldBalance, newBalance: user.balance, approvedBy: "Gateway Status API Pending"
-      });
-      var pendingText = "⏳ <b>Withdrawal Status Pending</b>\n\nGateway: " + escapeHtml(gateway.name) + "\nAmount: " + RUPEE + amount.toFixed(2) + "\nReference: <code>" + escapeHtml(pendingTxn) + "</code>\n\nYour balance remains reserved while the gateway status is checked. Tap Check Status to refresh.";
-      await ctx.api.editMessageText(chatId, msgId, pendingText, { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "🔄 Check Status", callback_data: "gw_check_status_" + withdrawalId, style: "primary" }], [{ text: "Menu", callback_data: "back_to_balance", style: "primary" }]] } }).catch(() => { });
-      if (payoutChannel && payoutChannel !== "Not Set") {
-        await bot.api.sendMessage(payoutChannel, "⏳ <b>Gateway Withdrawal Pending</b>\n\nUser: <code>" + userId + "</code>\nGateway: " + escapeHtml(gateway.name) + "\nAmount: " + RUPEE + amount.toFixed(2) + "\nReference: <code>" + escapeHtml(pendingTxn) + "</code>", { parse_mode: "HTML" }).catch(() => { });
-      }
-      var pendingRestoreKb = await buildKeyboardFromLayout(userId);
-      await ctx.reply(" ", { reply_markup: pendingRestoreKb }).then(function(m) { return ctx.api.deleteMessage(chatId, m.message_id).catch(() => { }); }).catch(() => { });
     } else {
       user.balance += amount;
       user.withdrawnTotal = Math.max(0, (user.withdrawnTotal || 0) - amount);
@@ -5728,61 +5635,6 @@ bot.callbackQuery(/^gw_conf_yes_/, async (ctx) => {
       await ctx.api.editMessageText(chatId, msgId, "❌ <b>Withdrawal Failed</b>\n\nAmount: " + RUPEE + amount.toFixed(2) + "\nGateway: " + gateway.name + "\nReason: " + (result.message || "Gateway error") + "\n\n💵 Refunded: " + RUPEE + user.balance.toFixed(2), { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Menu", callback_data: "back_to_balance", style: "primary" }]] } }).catch(() => { });
     }
   } catch (e) { console.error("gw_conf_yes_ error:", e.message); }
-});
-
-bot.callbackQuery(/^gw_check_status_/, async (ctx) => {
-  var withdrawalId = ctx.callbackQuery.data.replace("gw_check_status_", "");
-  var wd = await Withdrawal.findOne({ withdrawalId: withdrawalId, isGateway: true }).lean();
-  if (!wd) return ctx.answerCallbackQuery({ text: "Withdrawal not found", show_alert: true }).catch(() => { });
-  if (Number(wd.userId) !== Number(ctx.from.id) && !(await isAdmin(ctx.from.id)) && !(await isOwner(ctx.from.id))) {
-    return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
-  }
-  if (wd.status !== "Pending") return ctx.answerCallbackQuery({ text: "Already " + wd.status.toLowerCase(), show_alert: true }).catch(() => { });
-  var gateway = await Gateway.findOne({ name: wd.gatewayName }).lean();
-  if (!gateway || !gateway.statusEndpointUrl || !gateway.statusTokenEncrypted) return ctx.answerCallbackQuery({ text: "Gateway status API is not configured", show_alert: true }).catch(() => { });
-  await ctx.answerCallbackQuery({ text: "Checking gateway status…" }).catch(() => { });
-  var statusResult;
-  try {
-    statusResult = await requestAndCheckStatus({
-      endpointUrl: gateway.statusEndpointUrl,
-      token: decryptTgSecret(gateway.statusTokenEncrypted, "gateway-status-api:" + gateway.name),
-      numberField: gateway.statusNumberField || "number",
-      number: wd.details,
-      amount: Number(wd.netAmount || (wd.amount - (wd.taxAmount || 0))),
-      timeoutMs: 15000
-    });
-  } catch (statusError) {
-    statusResult = { status: "failed", httpStatus: 0, error: statusError.message };
-  }
-  var responseSummary = "";
-  try { responseSummary = JSON.stringify(statusResult.raw === undefined ? statusResult : statusResult.raw).slice(0, 2000); }
-  catch (_) { responseSummary = String(statusResult.status || "failed"); }
-  if (statusResult.error || !statusResult.httpStatus || statusResult.httpStatus < 200 || statusResult.httpStatus >= 400) {
-    await Withdrawal.updateOne({ withdrawalId: wd.withdrawalId, status: "Pending" }, { $set: { gatewayResponse: responseSummary } });
-    return ctx.editMessageText("⏳ <b>Gateway status is still unknown</b>\n\nThe status API could not confirm the payout. Your balance remains reserved; retry shortly.\n\nReference: <code>" + escapeHtml(wd.txnNumber || wd.withdrawalId) + "</code>", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "🔄 Check Status", callback_data: "gw_check_status_" + wd.withdrawalId, style: "primary" }], [{ text: "Menu", callback_data: "back_to_balance", style: "primary" }]] } }).catch(() => { });
-  }
-  if (statusResult.status === "pending") {
-    await Withdrawal.updateOne({ withdrawalId: wd.withdrawalId, status: "Pending" }, { $set: { gatewayResponse: responseSummary } });
-    return ctx.editMessageText("⏳ <b>Gateway still reports Pending</b>\n\nYour balance remains reserved. Try checking again later.\n\nReference: <code>" + escapeHtml(wd.txnNumber || wd.withdrawalId) + "</code>", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "🔄 Check Status", callback_data: "gw_check_status_" + wd.withdrawalId, style: "primary" }], [{ text: "Menu", callback_data: "back_to_balance", style: "primary" }]] } }).catch(() => { });
-  }
-  var processTime = new Date();
-  if (statusResult.status === "success") {
-    var approved = await Withdrawal.findOneAndUpdate({ withdrawalId: wd.withdrawalId, status: "Pending" }, { $set: { status: "Approved", approvedBy: "Gateway Status API", approvedAt: processTime, gatewayResponse: responseSummary } }, { new: true });
-    if (!approved) return ctx.answerCallbackQuery({ text: "Already processed", show_alert: true }).catch(() => { });
-    await LiveFund.findOneAndUpdate({ key: "main_fund" }, { $inc: { usedFund: approved.amount } }, { upsert: true });
-    var receiptUrl = getServerBaseUrl() + "/receipt/" + approved.withdrawalId;
-    await bot.api.sendMessage(approved.userId, buildSuccessMessage(Number(approved.netAmount || (approved.amount - (approved.taxAmount || 0))), halfMaskDetails(approved.method, approved.details), approved.txnNumber, processTime, approved.gatewayName), { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "✅ Check Receipt", url: receiptUrl, style: "success" }]] } }).catch(() => { });
-    var approvedChannel = await getMethodPayoutChannel(approved.method, gateway);
-    if (approvedChannel && approvedChannel !== "Not Set") await bot.api.sendMessage(approvedChannel, "✅ <b>Gateway Withdrawal Confirmed</b>\n\nUser: <code>" + approved.userId + "</code>\nGateway: " + escapeHtml(gateway.name) + "\nAmount: " + RUPEE + Number(approved.amount).toFixed(2) + "\nReference: <code>" + escapeHtml(approved.txnNumber || approved.withdrawalId) + "</code>", { parse_mode: "HTML" }).catch(() => { });
-    return ctx.editMessageText("✅ <b>Gateway confirmed the payout</b>\n\nAmount: " + RUPEE + Number(approved.amount).toFixed(2) + "\nReference: <code>" + escapeHtml(approved.txnNumber || approved.withdrawalId) + "</code>", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Menu", callback_data: "back_to_balance", style: "primary" }]] } }).catch(() => { });
-  }
-  var rejected = await Withdrawal.findOneAndUpdate({ withdrawalId: wd.withdrawalId, status: "Pending" }, { $set: { status: "Rejected", approvedBy: "Gateway Status API", approvedAt: processTime, gatewayResponse: responseSummary } }, { new: true });
-  if (!rejected) return ctx.answerCallbackQuery({ text: "Already processed", show_alert: true }).catch(() => { });
-  var refundedUser = await refundPendingWithdrawal(rejected, "Gateway Status Failed");
-  var failedChannel = await getMethodPayoutChannel(rejected.method, gateway);
-  if (failedChannel && failedChannel !== "Not Set") await notifyPayoutFailure(bot, failedChannel, rejected.userId, rejected.amount, rejected.netAmount, rejected.method, gateway.name, "Gateway status API confirmed failure");
-  await bot.api.sendMessage(rejected.userId, "❌ <b>Gateway confirmed payout failure</b>\n\n" + RUPEE + Number(rejected.amount).toFixed(2) + " was refunded. Balance: " + formatBalance(refundedUser.balance), { parse_mode: "HTML" }).catch(() => { });
-  return ctx.editMessageText("❌ <b>Gateway confirmed payout failure</b>\n\nRefunded: " + RUPEE + Number(rejected.amount).toFixed(2) + "\nReference: <code>" + escapeHtml(rejected.txnNumber || rejected.withdrawalId) + "</code>", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Menu", callback_data: "back_to_balance", style: "primary" }]] } }).catch(() => { });
 });
 
 bot.callbackQuery("gw_conf_no", async (ctx) => {
@@ -6346,8 +6198,24 @@ bot.on("message:text", async (ctx, next) => {
     var text = ctx.message.text.trim();
     var userId = ctx.from.id;
     var state = userState[userId];
+    if (!state && await isAdmin(userId)) {
+      try {
+        var savedGatewaySession = await GatewayAdminSession.findOne({ adminId: userId }).lean();
+        if (savedGatewaySession && Date.now() - new Date(savedGatewaySession.updatedAt || 0).getTime() < 30 * 60 * 1000) {
+          state = savedGatewaySession.step === "url" && savedGatewaySession.gatewayName
+            ? "GW_WAIT_URL_V2_" + savedGatewaySession.gatewayName
+            : (savedGatewaySession.step === "name" ? "GW_WAIT_NAME_V2" : "");
+          if (state) userState[userId] = state;
+        } else if (savedGatewaySession) {
+          await GatewayAdminSession.deleteOne({ adminId: userId });
+        }
+      } catch (sessionError) {
+        console.error("Gateway add session lookup failed:", sessionError && sessionError.message || sessionError);
+      }
+    }
     if (text === toSmallCaps("Cancel") || text === "❌ Cancel" || text.toLowerCase() === "cancel") {
       delete userState[userId];
+      await GatewayAdminSession.deleteOne({ adminId: userId }).catch(() => { });
       if (global.quickPayCache) delete global.quickPayCache[userId];
       await ctx.reply("Cancelled", { reply_markup: await buildKeyboardFromLayout(userId), parse_mode: "HTML" }).catch(() => { });
       return;
@@ -6360,6 +6228,7 @@ bot.on("message:text", async (ctx, next) => {
     }
     if (text.toLowerCase() === "back" || text === "⬅️ Back") {
       delete userState[userId];
+      await GatewayAdminSession.deleteOne({ adminId: userId }).catch(() => { });
       if (global.quickPayCache) delete global.quickPayCache[userId];
       await ctx.reply("Back to menu", { reply_markup: await buildKeyboardFromLayout(userId), parse_mode: "HTML" }).catch(() => { });
       return;
@@ -6749,7 +6618,7 @@ async function handleAdminTextInput(ctx, text, userId, state) {
       }
       await ctx.reply("Deposit rejected and user notified."); return true;
     }
-    var adminOnlyPrefixes = ["BROADCAST_WAIT_MSG", "BROADCAST_ADD_BUTTONS", "BROADCAST_TO_CHANNELS", "WAITING_ADMIN_ADD", "WAITING_NEW_OWNER", "WAITING_TAX_PERCENT", "QP_SET_TAX", "BAN_USER_WAIT", "UNBAN_USER_WAIT", "BAN_WALLET_WAIT", "WAITING_FOR_ADD_BAL", "WAITING_FOR_REM_BAL", "WAITING_FOR_TRACKER_ID", "WAITING_FOR_USER_MESSAGE", "TASK_FIELD_NAME", "TASK_FIELD_REWARD", "TASK_FIELD_LINK", "TASK_FIELD_DESC", "TASK_FIELD_CUSTOM_TIME", "AUTO_REFER_DRAFT_TARGET", "AUTO_REFER_DRAFT_KEYWORDS", "AUTO_REFER_DRAFT_API_URL", "AUTO_REFER_DRAFT_API_TOKEN", "AUTO_REFER_SET_TARGET_", "AUTO_REFER_SET_KEYWORDS_", "AUTO_REFER_SET_API_URL_", "AUTO_REFER_SET_API_TOKEN_",  "TASK_EDIT_DESC_", "TASK_EDIT_TITLE_", "TASK_EDIT_REWARD_", "TASK_EDIT_LINK_", "TASK_EDIT_CHANNEL_", "WAITING_TASK_ALERT_CHANNEL", "TASK_SEARCH", "WAITING_REDEEM_CODES", "WAITING_AMAZON_CODES", "LIVEFUND_WAIT_AMOUNT", "CH_EDIT_LINK_", "SL_EDIT_", "EDIT_WELCOME_TEXT", "EDIT_FOOTER_TEXT", "EDIT_START_TITLE", "EDIT_START_LINK_PREFIX", "EDIT_START_LINK_CLICKABLE", "EDIT_START_URL", "SUPPORT_SET", "GW_WAIT_NAME_V2", "GW_WAIT_URL_V2_", "GW_EDIT_URL_", "GW_STATUS_API_", "GW_MIN_", "GW_MAX_", "GW_PAYOUT_", "ADD_CHANNEL_WAIT", "SET_PAYOUT_CHANNEL", "ADD_SOCIAL_LINK", "ADMWD_MIN_", "ADMWD_MAX_", "UADD_WAIT_", "UREM_WAIT_", "UMSG_WAIT_", "UNKNOWN_CMD_EDIT_TEXT", "KBC_EDIT_NAME_", "APC_EDIT_NAME_", "QP_WHITELIST_ADD", "QP_WHITELIST_REMOVE", "AUTO_UPI_SIMPLE_NAME", "AUTO_UPI_SIMPLE_URL_", "AUTO_UPI_ADVANCED_INPUT", "AUTO_UPI_EDIT_NAME_", "AUTO_UPI_EDIT_URL_", "AUTO_UPI_MIN_", "AUTO_UPI_MAX_", "AUTO_UPI_PAYOUT_"];
+    var adminOnlyPrefixes = ["BROADCAST_WAIT_MSG", "BROADCAST_ADD_BUTTONS", "BROADCAST_TO_CHANNELS", "WAITING_ADMIN_ADD", "WAITING_NEW_OWNER", "WAITING_TAX_PERCENT", "QP_SET_TAX", "BAN_USER_WAIT", "UNBAN_USER_WAIT", "BAN_WALLET_WAIT", "WAITING_FOR_ADD_BAL", "WAITING_FOR_REM_BAL", "WAITING_FOR_TRACKER_ID", "WAITING_FOR_USER_MESSAGE", "TASK_FIELD_NAME", "TASK_FIELD_REWARD", "TASK_FIELD_LINK", "TASK_FIELD_DESC", "TASK_FIELD_CUSTOM_TIME", "AUTO_REFER_DRAFT_TARGET", "AUTO_REFER_DRAFT_KEYWORDS", "AUTO_REFER_DRAFT_API_URL", "AUTO_REFER_DRAFT_API_TOKEN", "AUTO_REFER_SET_TARGET_", "AUTO_REFER_SET_KEYWORDS_", "AUTO_REFER_SET_API_URL_", "AUTO_REFER_SET_API_TOKEN_",  "TASK_EDIT_DESC_", "TASK_EDIT_TITLE_", "TASK_EDIT_REWARD_", "TASK_EDIT_LINK_", "TASK_EDIT_CHANNEL_", "WAITING_TASK_ALERT_CHANNEL", "TASK_SEARCH", "WAITING_REDEEM_CODES", "WAITING_AMAZON_CODES", "LIVEFUND_WAIT_AMOUNT", "CH_EDIT_LINK_", "SL_EDIT_", "EDIT_WELCOME_TEXT", "EDIT_FOOTER_TEXT", "EDIT_START_TITLE", "EDIT_START_LINK_PREFIX", "EDIT_START_LINK_CLICKABLE", "EDIT_START_URL", "SUPPORT_SET", "GW_WAIT_NAME_V2", "GW_WAIT_URL_V2_", "GW_EDIT_URL_", "GW_MIN_", "GW_MAX_", "GW_PAYOUT_", "ADD_CHANNEL_WAIT", "SET_PAYOUT_CHANNEL", "ADD_SOCIAL_LINK", "ADMWD_MIN_", "ADMWD_MAX_", "UADD_WAIT_", "UREM_WAIT_", "UMSG_WAIT_", "UNKNOWN_CMD_EDIT_TEXT", "KBC_EDIT_NAME_", "APC_EDIT_NAME_", "QP_WHITELIST_ADD", "QP_WHITELIST_REMOVE", "AUTO_UPI_SIMPLE_NAME", "AUTO_UPI_SIMPLE_URL_", "AUTO_UPI_ADVANCED_INPUT", "AUTO_UPI_EDIT_NAME_", "AUTO_UPI_EDIT_URL_", "AUTO_UPI_MIN_", "AUTO_UPI_MAX_", "AUTO_UPI_PAYOUT_"];
     var isAdminOnly = adminOnlyPrefixes.some(function(p) { return state === p || (p.slice(-1) === "_" && state.indexOf(p) === 0); });
     if (!isAdminOnly) return false;
     if (state === "BROADCAST_WAIT_MSG") {
@@ -7151,10 +7020,29 @@ async function handleAdminTextInput(ctx, text, userId, state) {
     if (state === "GW_WAIT_NAME_V2") {
       var gwName3 = text.trim().toUpperCase().replace(/\s+/g, "_").replace(/[^A-Z0-9_-]/g, "_");
       if (gwName3.length < 2 || gwName3.length > 48) { await ctx.reply("❌ Name must be 2–48 letters/numbers. You can use spaces, dashes, or underscores.").catch(() => { }); return true; }
-      var existing = await Gateway.findOne({ name: gwName3 });
-      if (existing) { await ctx.reply("❌ <b>" + escapeHtml(gwName3) + "</b> already exists. Each gateway needs a unique name. Send a different name to add another one.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "adm_gateway_list", style: "danger" }]] } }).catch(() => { }); return true; }
+      var nameAck = await ctx.reply("⏳ Checking gateway name…").catch(() => null);
+      var existing;
+      try {
+        existing = await Gateway.findOne({ name: gwName3 });
+      } catch (lookupError) {
+        console.error("Gateway name lookup failed:", lookupError && lookupError.message || lookupError);
+        var lookupFailText = "❌ Could not check the gateway name right now. Please try again.";
+        if (nameAck) await ctx.api.editMessageText(ctx.chat.id, nameAck.message_id, lookupFailText).catch(async function() { await ctx.reply(lookupFailText).catch(() => { }); });
+        else await ctx.reply(lookupFailText).catch(() => { });
+        return true;
+      }
+      if (existing) {
+        var duplicateText = "❌ <b>" + escapeHtml(gwName3) + "</b> already exists. Each gateway needs a unique name. Send a different name to add another one.";
+        await GatewayAdminSession.updateOne({ adminId: userId }, { $set: { step: "name", gatewayName: "", updatedAt: new Date() } }).catch(() => { });
+        if (nameAck) await ctx.api.editMessageText(ctx.chat.id, nameAck.message_id, duplicateText, { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "adm_gateway_list", style: "danger" }]] } }).catch(async function() { await ctx.reply(duplicateText, { parse_mode: "HTML" }).catch(() => { }); });
+        else await ctx.reply(duplicateText, { parse_mode: "HTML" }).catch(() => { });
+        return true;
+      }
+      await GatewayAdminSession.findOneAndUpdate({ adminId: userId }, { $set: { step: "url", gatewayName: gwName3, updatedAt: new Date() } }, { upsert: true, setDefaultsOnInsert: true }).catch(function(error) { console.error("Gateway URL step save failed:", error && error.message || error); });
       userState[userId] = "GW_WAIT_URL_V2_" + gwName3;
-      await ctx.reply("✅ Name: <b>" + escapeHtml(gwName3) + "</b>\n\n🔗 Paste the payout gateway URL template. You can add more gateways later with different names:", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "adm_gateway_list", style: "danger" }]] } }).catch(() => { });
+      var nextPrompt = "✅ Name: <b>" + escapeHtml(gwName3) + "</b>\n\n🔗 Paste the payout gateway URL template. You can add more gateways later with different names:";
+      if (nameAck) await ctx.api.editMessageText(ctx.chat.id, nameAck.message_id, nextPrompt, { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "adm_gateway_list", style: "danger" }]] } }).catch(async function() { await ctx.reply(nextPrompt, { parse_mode: "HTML" }).catch(() => { }); });
+      else await ctx.reply(nextPrompt, { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "adm_gateway_list", style: "danger" }]] } }).catch(() => { });
       return true;
     }
     if (state.indexOf("GW_WAIT_URL_V2_") === 0) {
@@ -7166,44 +7054,18 @@ async function handleAdminTextInput(ctx, text, userId, state) {
       try {
         await Gateway.create({ name: gwName4, url: gatewayUrl, url_template: gatewayUrl, isActive: true, minAmount: 0, maxAmount: 0, taxPercent: 0, taxSlabs: [], createdBy: userId });
       } catch (createErr) {
-        if (createErr && createErr.code === 11000) { userState[userId] = "GW_WAIT_NAME_V2"; await ctx.reply("❌ That gateway name was just added by another admin. Send a different unique name to continue.").catch(() => { }); return true; }
+        if (createErr && createErr.code === 11000) { userState[userId] = "GW_WAIT_NAME_V2"; await GatewayAdminSession.updateOne({ adminId: userId }, { $set: { step: "name", gatewayName: "", updatedAt: new Date() } }).catch(() => { }); await ctx.reply("❌ That gateway name was just added by another admin. Send a different unique name to continue.").catch(() => { }); return true; }
         console.error("Gateway creation failed:", createErr && createErr.message || createErr);
         await ctx.reply("❌ Gateway could not be saved. Please retry the URL or cancel.").catch(() => { });
         return true;
       }
       delete userState[userId];
+      await GatewayAdminSession.deleteOne({ adminId: userId }).catch(() => { });
       await logAdminAction(userId, ctx.from.first_name || "Admin", "Gateway Added", gwName4, 0, null);
-      var gatewayCount = await Gateway.countDocuments({});
-      await ctx.reply("✅ Gateway Created!\n\n📛 <b>" + escapeHtml(gwName4) + "</b>\n🟢 ON\n\nConfigured gateways: " + gatewayCount + ". You can add another with a different name.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "➕ Add Another Gateway", callback_data: "gw_add_new", style: "success" }], [{ text: "View Gateway List", callback_data: "adm_gateway_list", style: "primary" }]] } }).catch(() => { });
-      return true;
-    }
-    if (state.indexOf("GW_STATUS_API_") === 0) {
-      var statusGatewayName = state.slice("GW_STATUS_API_".length);
-      var statusConfig = text.trim();
-      if (statusConfig.toLowerCase() === "/disable") {
-        await Gateway.updateOne({ name: statusGatewayName }, { $set: { statusEndpointUrl: "", statusTokenEncrypted: "", statusNumberField: "number", updatedAt: new Date() } });
-        delete userState[userId];
-        await ctx.reply("✅ Gateway status checking disabled.", { reply_markup: { inline_keyboard: [[{ text: "Back to Gateway", callback_data: "gw_view_" + statusGatewayName, style: "primary" }]] } }).catch(() => { });
-        return true;
-      }
-      var statusParts = statusConfig.split("|").map(function(part) { return part.trim(); });
-      var statusUrl = statusParts[0] || "";
-      var statusToken = statusParts[1] || "";
-      var statusNumberField = statusParts[2] || "number";
-      var parsedStatusUrl;
-      try { parsedStatusUrl = new URL(statusUrl); } catch (_) { parsedStatusUrl = null; }
-      if (!parsedStatusUrl || (parsedStatusUrl.protocol !== "http:" && parsedStatusUrl.protocol !== "https:") || !statusToken || statusParts.length > 3 || !/^[A-Za-z0-9_.-]{1,64}$/.test(statusNumberField)) {
-        await ctx.reply("❌ Invalid format. Send: <code>https://gateway.example/api.php | TOKEN | number</code> (the last field is optional).", { parse_mode: "HTML" }).catch(() => { });
-        return true;
-      }
-      await Gateway.updateOne({ name: statusGatewayName }, { $set: {
-        statusEndpointUrl: statusUrl,
-        statusTokenEncrypted: encryptTgSecret(statusToken, "gateway-status-api:" + statusGatewayName),
-        statusNumberField: statusNumberField,
-        updatedAt: new Date()
-      } });
-      delete userState[userId];
-      await ctx.reply("✅ Status API saved for <b>" + escapeHtml(statusGatewayName) + "</b>. The token is stored encrypted and will not be shown again.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back to Gateway", callback_data: "gw_view_" + statusGatewayName, style: "primary" }]] } }).catch(() => { });
+      var gatewayCount = null;
+      try { gatewayCount = await Gateway.countDocuments({}); } catch (countError) { console.error("Gateway count failed:", countError && countError.message || countError); }
+      var gatewayCountText = Number.isFinite(gatewayCount) ? "Configured gateways: " + gatewayCount + ". " : "";
+      await ctx.reply("✅ Gateway Created!\n\n📛 <b>" + escapeHtml(gwName4) + "</b>\n🟢 ON\n\n" + gatewayCountText + "You can add another with a different name.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "➕ Add Another Gateway", callback_data: "gw_add_new", style: "success" }], [{ text: "View Gateway List", callback_data: "adm_gateway_list", style: "primary" }]] } }).catch(() => { });
       return true;
     }
     if (state.indexOf("GW_EDIT_URL_") === 0) {
