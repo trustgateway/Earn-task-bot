@@ -2823,12 +2823,13 @@ async function loadSubmissions() {
         </div>
         <div class="admin-item-row">
           <i data-lucide="user" class="icon"></i>
-          <span>${escapeHtml(sub.userName || 'User')}</span>
+          <span>${escapeHtml(sub.userName || 'User')}${sub.username ? ` · @${escapeHtml(String(sub.username).replace(/^@/, ''))}` : ''}</span>
         </div>
         <div class="admin-item-row">
           <i data-lucide="badge" class="icon"></i>
           <code>${sub.userId}</code>
         </div>
+        <div class="admin-item-row"><a href="tg://user?id=${Number(sub.userId)}">👤 Open user profile</a></div>
         <div class="admin-item-row">
           <i data-lucide="clipboard-list" class="icon"></i>
           <span>${escapeHtml(sub.taskTitle || '-')}</span>
@@ -2860,8 +2861,12 @@ async function loadSubmissions() {
             <i data-lucide="check-check" class="icon"></i>
             <span>Approve pending batch for this user/task</span>
           </button>
+          <button class="btn-reject" onclick="rejectUserTask('${sub.submissionId}')">
+            <i data-lucide="x" class="icon"></i>
+            <span>Reject pending batch for this user/task</span>
+          </button>
         </div>
-        ${sub.batchId ? `<div class="admin-item-actions"><button class="btn-approve" onclick="approveSubmissionBatch('${sub.submissionId}')"><i data-lucide="list-checks" class="icon"></i><span>Approve all IDs in this submission</span></button></div>` : ''}
+        ${sub.batchId ? `<div class="admin-item-actions"><button class="btn-approve" onclick="approveSubmissionBatch('${sub.submissionId}')"><i data-lucide="list-checks" class="icon"></i><span>Approve all IDs in this submission</span></button><button class="btn-reject" onclick="rejectSubmissionBatch('${sub.submissionId}')"><i data-lucide="x" class="icon"></i><span>Reject all IDs in this submission</span></button></div>` : ''}
       </div>
     `;
   });
@@ -2909,6 +2914,36 @@ function approveSubmissionBatch(id) {
       loadStats();
     } else {
       showToast(data.error || 'Nothing was approved');
+      haptic('error');
+    }
+  });
+}
+
+function rejectUserTask(id) {
+  openConfirm('Reject all pending?', `Reject all pending submissions for the same user and task as #${id}?`, async () => {
+    const data = await apiCall(`/miniapp/api/admin/reject-user-task/${id}`, { method: 'POST' });
+    if (data.success) {
+      showToast(`Rejected ${data.rejected} pending submission(s)`);
+      haptic('success');
+      await loadSubmissions();
+      loadStats();
+    } else {
+      showToast(data.error || 'Nothing was rejected');
+      haptic('error');
+    }
+  });
+}
+
+function rejectSubmissionBatch(id) {
+  openConfirm('Reject all IDs?', `Reject all pending IDs in submission batch #${id}?`, async () => {
+    const data = await apiCall(`/miniapp/api/admin/reject-submission-batch/${id}`, { method: 'POST' });
+    if (data.success) {
+      showToast(`Rejected ${data.rejected} ID(s)`);
+      haptic('success');
+      await loadSubmissions();
+      loadStats();
+    } else {
+      showToast(data.error || 'Nothing was rejected');
       haptic('error');
     }
   });
@@ -3535,6 +3570,8 @@ window.rejectAf = rejectAf;
 window.approveSub = approveSub;
 window.approveUserTask = approveUserTask;
 window.approveSubmissionBatch = approveSubmissionBatch;
+window.rejectUserTask = rejectUserTask;
+window.rejectSubmissionBatch = rejectSubmissionBatch;
 window.rejectSub = rejectSub;
 window.saveSetting = saveSetting;
 window.resetSetting = resetSetting;

@@ -506,48 +506,31 @@
 <div class="modal" id="uploadModal">
   <div class="modal-content glass">
     <h3>
-      <i data-lucide="camera"></i>
-      <span>Upload Screenshot</span>
+      <i data-lucide="send"></i>
+      <span>Task Submit</span>
     </h3>
-    <p>Choose your proof of completion</p>
+    <p>Upload a screenshot, or send a referral link / ID. You can also forward confirmation details to the bot.</p>
 
     <input type="file" id="screenshotInput" accept="image/*" style="display:none;" onchange="handleScreenshot(event)">
     <input type="file" id="cameraInput" accept="image/*" capture="environment" style="display:none;" onchange="handleScreenshot(event)">
 
     <button class="btn-primary" onclick="document.getElementById('screenshotInput').click()" style="margin-bottom:10px;">
       <i data-lucide="image"></i>
-      <span>Choose from Gallery</span>
+      <span>Choose Screenshot</span>
     </button>
 
-    <button class="btn-secondary" onclick="document.getElementById('cameraInput').click()">
+    <button class="btn-secondary" onclick="document.getElementById('cameraInput').click()" style="margin-bottom:14px;">
       <i data-lucide="camera"></i>
-      <span>Take Photo</span>
+      <span>Take Screenshot</span>
+    </button>
+
+    <textarea id="referInput" class="refer-input" rows="3" maxlength="500" placeholder="Referral link or ID; one numeric ID per line for multiple items" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+    <button class="btn-primary" onclick="submitRefer()" style="margin-top:10px;">
+      <i data-lucide="link"></i>
+      <span>Submit Referral / ID</span>
     </button>
 
     <button class="cancel-btn" onclick="closeUploadModal()">
-      <i data-lucide="x"></i>
-      <span>Cancel</span>
-    </button>
-  </div>
-</div>
-
-<!-- REFER MODAL -->
-<div class="modal" id="referModal">
-  <div class="modal-content glass">
-    <h3>
-      <i data-lucide="link"></i>
-      <span>Send Refer Link / ID</span>
-    </h3>
-    <p>Send a referral link or ID. For multiple IDs, enter one numeric ID per line (up to 20). Reusing an already submitted ID is blocked.</p>
-
-    <textarea id="referInput" class="refer-input" rows="4" maxlength="500" placeholder="Link or ID — one ID per line for multiple items" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
-
-    <button class="btn-primary" onclick="submitRefer()">
-      <i data-lucide="send"></i>
-      <span>Submit</span>
-    </button>
-
-    <button class="cancel-btn" onclick="closeReferModal()">
       <i data-lucide="x"></i>
       <span>Cancel</span>
     </button>
@@ -789,8 +772,8 @@ function openTask(taskId) {
 
   let iconName = currentTaskType === 'refer' ? 'link' : 'camera';
 
-  let btnLabel = currentTaskType === 'refer' ? 'Submit Refer ID' : 'Submit Screenshot';
-  let btnIcon = currentTaskType === 'refer' ? 'send' : 'upload';
+  let btnLabel = 'Task Submit';
+  let btnIcon = 'send';
 
   let expired = isExpired(task.expiresAt);
 
@@ -863,14 +846,8 @@ function startSubmit() {
 
   closeTaskModal();
 
-  if (currentTaskType === 'refer') {
-    document.getElementById('referModal').classList.add('active');
-    setTimeout(() => document.getElementById('referInput').focus(), 300);
-    renderIcons();
-  } else {
-    document.getElementById('uploadModal').classList.add('active');
-    renderIcons();
-  }
+  document.getElementById('uploadModal').classList.add('active');
+  renderIcons();
 }
 
 function closeUploadModal() {
@@ -880,8 +857,7 @@ function closeUploadModal() {
 }
 
 function closeReferModal() {
-  document.getElementById('referModal').classList.remove('active');
-  document.getElementById('referInput').value = '';
+  closeUploadModal();
 }
 
 // ============================================================
@@ -939,7 +915,7 @@ async function submitRefer() {
   if (!value) { showToast('Enter refer link or ID'); return; }
   if (!currentTask) { showToast('No task selected'); return; }
 
-  closeReferModal();
+  closeUploadModal();
   showToast('Submitting...');
 
   try {
@@ -987,10 +963,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   window.setInterval(() => { if (!document.hidden) loadTasks(true); }, 20000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) loadTasks(true); });
 
-  document.getElementById('referInput')?.addEventListener('keypress', (e) => {
-    if (e.key === 'Enter') submitRefer();
-  });
-
   setTimeout(renderIcons, 500);
   setTimeout(renderIcons, 1500);
 });
@@ -1001,9 +973,6 @@ document.getElementById('taskModal')?.addEventListener('click', (e) => {
 });
 document.getElementById('uploadModal')?.addEventListener('click', (e) => {
   if (e.target.id === 'uploadModal') closeUploadModal();
-});
-document.getElementById('referModal')?.addEventListener('click', (e) => {
-  if (e.target.id === 'referModal') closeReferModal();
 });
 document.getElementById('confirmModal')?.addEventListener('click', (e) => {
   if (e.target.id === 'confirmModal') confirmNo();
