@@ -1024,6 +1024,12 @@ const newUserLogSchema = new mongoose.Schema({
 });
 const NewUserLog = mongoose.models.NewUserLog || mongoose.model("NewUserLog", newUserLogSchema);
 
+function canonicalTaskKeyboardLabel(label) {
+  var text = String(label || "").trim();
+  var standardTaskLabels = ["Task", "TASK", "BOT TASK", "📋 Task", "📋 TASK", "📋 BOT TASK", "Bot Task", "📋 Bot Task", toSmallCaps("Task"), toSmallCaps("Bot Task"), "📋 " + toSmallCaps("Task"), "📋 " + toSmallCaps("Bot Task")];
+  return standardTaskLabels.indexOf(text) >= 0 ? "📋 " + toSmallCaps("Bot Task") : text;
+}
+
 const DEFAULT_KEYBOARD_LAYOUT = [
   { name: "📋 ʙᴏᴛ ᴛᴀꜱᴋ", key: "btn_tasks", row: 0, hidden: false, style: "" },
   { name: `💸 ${toSmallCaps("My Balance")}`, key: "btn_balance", row: 0, hidden: false, style: "" },
@@ -1257,11 +1263,7 @@ async function buildKeyboardFromLayout(userId) {
     var rowButtons = layout.filter(function(b) { return b.row === r && !b.hidden; });
     if (rowButtons.length > 0) {
       var row = rowButtons.map(function(btn) {
-        var label = btn.name;
-        if (btn.key === "btn_tasks") {
-          var standardTaskLabels = ["Task", "TASK", "📋 Task", "📋 TASK", "Bot Task", "📋 Bot Task", toSmallCaps("Task"), toSmallCaps("Bot Task"), "📋 " + toSmallCaps("Bot Task")];
-          if (standardTaskLabels.indexOf(String(label || "").trim()) >= 0) label = "📋 Bot Task";
-        }
+        var label = btn.key === "btn_tasks" ? canonicalTaskKeyboardLabel(btn.name) : btn.name;
         var b = { text: label };
         if (btn.style && ["primary", "success", "danger"].indexOf(btn.style) >= 0) b.style = btn.style;
         return b;
@@ -6541,7 +6543,11 @@ bot.on("message:text", async (ctx, next) => {
     var userF = await getUser(userId);
     var layout = await getCurrentKeyboardLayoutForUser(userId);
     var findKeyByName = function(name) {
-      var btn = layout.find(function(b) { return b.name === name && !b.hidden; });
+      var btn = layout.find(function(b) {
+        if (b.hidden) return false;
+        if (b.name === name) return true;
+        return b.key === "btn_tasks" && canonicalTaskKeyboardLabel(b.name) === canonicalTaskKeyboardLabel(name);
+      });
       return btn ? btn.key : null;
     };
     var matchedKey = findKeyByName(text);
