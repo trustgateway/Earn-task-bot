@@ -1025,7 +1025,7 @@ const newUserLogSchema = new mongoose.Schema({
 const NewUserLog = mongoose.models.NewUserLog || mongoose.model("NewUserLog", newUserLogSchema);
 
 const DEFAULT_KEYBOARD_LAYOUT = [
-  { name: "📋 Bot Task", key: "btn_tasks", row: 0, hidden: false, style: "" },
+  { name: "📋 ʙᴏᴛ ᴛᴀꜱᴋ", key: "btn_tasks", row: 0, hidden: false, style: "" },
   { name: `💸 ${toSmallCaps("My Balance")}`, key: "btn_balance", row: 0, hidden: false, style: "" },
   { name: `🎁 ${toSmallCaps("Gift Code")}`, key: "btn_gift", row: 1, hidden: false, style: "" },
   { name: `⚡ ${toSmallCaps("Quick Pay")}`, key: "btn_quickpay", row: 1, hidden: false, style: "" },
