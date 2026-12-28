@@ -1436,6 +1436,10 @@ html,body { background:#030303 !important;color:#ededed !important; }
         <input id="miniTaskTitle" class="tg-manager-input" maxlength="120" placeholder="e.g. Follow our channel">
         <label class="tg-field-label" for="miniTaskReward">Reward (₹)</label>
         <input id="miniTaskReward" class="tg-manager-input" type="number" min="0.01" step="0.01" placeholder="10">
+        <label class="tg-field-label" for="miniTaskBulkThreshold">Bulk rate starts from approved completion # (optional)</label>
+        <input id="miniTaskBulkThreshold" class="tg-manager-input" type="number" min="1" step="1" placeholder="3">
+        <label class="tg-field-label" for="miniTaskBulkReward">Bulk reward (₹; must be higher)</label>
+        <input id="miniTaskBulkReward" class="tg-manager-input" type="number" min="0.01" step="0.01" placeholder="15">
         <label class="tg-field-label" for="miniTaskLink">Task link</label>
         <input id="miniTaskLink" class="tg-manager-input" type="url" placeholder="https://t.me/...">
         <label class="tg-field-label" for="miniTaskType">Submission type</label>
@@ -1718,7 +1722,7 @@ html,body { background:#030303 !important;color:#ededed !important; }
 
         <div class="limits-current" style="margin-top:12px;">
           <span class="limits-current-label">Task Button</span>
-          <span class="limits-current-value" id="curr_btn_task">TASK</span>
+          <span class="limits-current-value" id="curr_btn_task">Task</span>
         </div>
         <div class="customize-row">
           <input type="text" id="set_btn_task" placeholder="Task button name">
@@ -2738,7 +2742,7 @@ async function loadMiniAppTasks() {
       list.innerHTML = '<div class="tg-manager-help">No active tasks yet.</div>';
       return;
     }
-    list.innerHTML = tasks.map(task => `<div class="tg-account-row"><span class="tg-account-state active"><i data-lucide="${task.taskType === 'refer' ? 'link' : 'camera'}"></i></span><span class="tg-account-copy"><strong>${escapeHtml(task.title || 'Task')}</strong><small>${escapeHtml(task.taskId || '')} · ₹${Number(task.reward || 0).toFixed(2)} · ${(task.taskType === 'refer' ? 'Referral' : 'Screenshot')}</small></span></div>`).join('');
+    list.innerHTML = tasks.map(task => `<div class="tg-account-row"><span class="tg-account-state active"><i data-lucide="${task.taskType === 'refer' ? 'link' : 'camera'}"></i></span><span class="tg-account-copy"><strong>${escapeHtml(task.title || 'Task')}</strong><small>${escapeHtml(task.taskId || '')} · ₹${Number(task.reward || 0).toFixed(2)}${task.bulkThreshold > 0 && task.bulkReward > task.reward ? ` · Bulk ₹${Number(task.bulkReward).toFixed(2)} from #${task.bulkThreshold}` : ''} · ${(task.taskType === 'refer' ? 'Referral' : 'Screenshot')}</small></span></div>`).join('');
     renderIcons();
   } catch (e) {
     list.innerHTML = '<div class="tg-manager-help">Could not load tasks. Please retry.</div>';
@@ -2749,6 +2753,8 @@ async function createMiniAppTask() {
   const status = document.getElementById('miniTaskStatus');
   const title = document.getElementById('miniTaskTitle').value.trim();
   const reward = document.getElementById('miniTaskReward').value;
+  const bulkThreshold = document.getElementById('miniTaskBulkThreshold').value;
+  const bulkReward = document.getElementById('miniTaskBulkReward').value;
   const link = document.getElementById('miniTaskLink').value.trim();
   const taskType = document.getElementById('miniTaskType').value;
   const description = document.getElementById('miniTaskDescription').value.trim();
@@ -2757,10 +2763,22 @@ async function createMiniAppTask() {
     status.classList.add('error');
     return;
   }
+  const threshold = bulkThreshold === '' ? 0 : Number(bulkThreshold);
+  const bulkAmount = bulkReward === '' ? 0 : Number(bulkReward);
+  if ((threshold > 0 || bulkAmount > 0) && taskType !== 'photo') {
+    status.textContent = 'Bulk Rate is available for screenshot tasks only.';
+    status.classList.add('error');
+    return;
+  }
+  if ((threshold > 0 || bulkAmount > 0) && (!Number.isInteger(threshold) || threshold < 1 || !Number.isFinite(bulkAmount) || bulkAmount <= Number(reward))) {
+    status.textContent = 'Enter a whole-number completion threshold and a bulk reward higher than the normal reward.';
+    status.classList.add('error');
+    return;
+  }
   status.textContent = 'Creating task…';
   status.classList.remove('error');
   const result = await apiCall('/miniapp/api/admin/task/create', {
-    method: 'POST', body: JSON.stringify({ title, reward, link, taskType, description })
+    method: 'POST', body: JSON.stringify({ title, reward, link, taskType, description, bulkThreshold: threshold, bulkReward: bulkAmount })
   });
   if (!result.success) {
     status.textContent = result.error || 'Task could not be created.';
@@ -2768,7 +2786,7 @@ async function createMiniAppTask() {
     return;
   }
   status.textContent = `Task ${result.task?.taskId || ''} created successfully.`;
-  ['miniTaskTitle', 'miniTaskReward', 'miniTaskLink', 'miniTaskDescription'].forEach(id => { document.getElementById(id).value = ''; });
+  ['miniTaskTitle', 'miniTaskReward', 'miniTaskBulkThreshold', 'miniTaskBulkReward', 'miniTaskLink', 'miniTaskDescription'].forEach(id => { document.getElementById(id).value = ''; });
   await loadMiniAppTasks();
 }
 
@@ -2837,6 +2855,13 @@ async function loadSubmissions() {
             <span>Reject</span>
           </button>
         </div>
+        <div class="admin-item-actions">
+          <button class="btn-approve" onclick="approveUserTask('${sub.submissionId}')">
+            <i data-lucide="check-check" class="icon"></i>
+            <span>Approve pending batch for this user/task</span>
+          </button>
+        </div>
+        ${sub.batchId ? `<div class="admin-item-actions"><button class="btn-approve" onclick="approveSubmissionBatch('${sub.submissionId}')"><i data-lucide="list-checks" class="icon"></i><span>Approve all IDs in this submission</span></button></div>` : ''}
       </div>
     `;
   });
@@ -2854,6 +2879,36 @@ function approveSub(id) {
       loadStats();
     } else {
       showToast(data.error || 'Failed');
+      haptic('error');
+    }
+  });
+}
+
+function approveUserTask(id) {
+  openConfirm('Approve all pending?', `Approve all pending submissions for the same user and task as #${id}?`, async () => {
+    const data = await apiCall(`/miniapp/api/admin/approve-user-task/${id}`, { method: 'POST' });
+    if (data.success) {
+      showToast(`Approved ${data.approved} · ₹${Number(data.totalReward || 0).toFixed(2)} credited`);
+      haptic('success');
+      await loadSubmissions();
+      loadStats();
+    } else {
+      showToast(data.error || 'Nothing was approved');
+      haptic('error');
+    }
+  });
+}
+
+function approveSubmissionBatch(id) {
+  openConfirm('Approve all IDs?', `Approve all pending IDs in submission batch #${id}?`, async () => {
+    const data = await apiCall(`/miniapp/api/admin/approve-submission-batch/${id}`, { method: 'POST' });
+    if (data.success) {
+      showToast(`Approved ${data.approved} ID(s) · ₹${Number(data.totalReward || 0).toFixed(2)} credited`);
+      haptic('success');
+      await loadSubmissions();
+      loadStats();
+    } else {
+      showToast(data.error || 'Nothing was approved');
       haptic('error');
     }
   });
@@ -3328,13 +3383,13 @@ async function loadCustomize() {
 
   setCurr('curr_app_logo', c.appLogo || 'Task Earn Bot');
   setCurr('curr_btn_home', c.btn_home || 'HOME');
-  setCurr('curr_btn_task', c.btn_task || 'TASK');
+  setCurr('curr_btn_task', c.btn_task || 'Task');
   setCurr('curr_btn_pay', c.btn_pay || 'PAY');
   setCurr('curr_btn_profile', c.btn_profile || 'PROFILE');
 
   setInput('set_app_logo', c.appLogo || 'Task Earn Bot');
   setInput('set_btn_home', c.btn_home || 'HOME');
-  setInput('set_btn_task', c.btn_task || 'TASK');
+  setInput('set_btn_task', c.btn_task || 'Task');
   setInput('set_btn_pay', c.btn_pay || 'PAY');
   setInput('set_btn_profile', c.btn_profile || 'PROFILE');
 }
@@ -3478,6 +3533,8 @@ window.rejectWd = rejectWd;
 window.approveAf = approveAf;
 window.rejectAf = rejectAf;
 window.approveSub = approveSub;
+window.approveUserTask = approveUserTask;
+window.approveSubmissionBatch = approveSubmissionBatch;
 window.rejectSub = rejectSub;
 window.saveSetting = saveSetting;
 window.resetSetting = resetSetting;
