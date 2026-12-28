@@ -476,7 +476,7 @@
       </a>
       <a href="/miniapp/task" class="nav-item active">
         <span class="nav-icon"><i data-lucide="clipboard-list"></i></span>
-        <span class="nav-label">TASK</span>
+        <span class="nav-label">Task</span>
       </a>
       <a href="/miniapp/pay" class="nav-item">
         <span class="nav-icon"><i data-lucide="send"></i></span>
@@ -538,9 +538,9 @@
       <i data-lucide="link"></i>
       <span>Send Refer Link / ID</span>
     </h3>
-    <p>Full Referral Link or Bot ID only</p>
+    <p>Send a referral link or ID. For multiple IDs, enter one numeric ID per line (up to 20). Reusing an already submitted ID is blocked.</p>
 
-    <input type="text" id="referInput" class="refer-input" placeholder="Link or ID" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+    <textarea id="referInput" class="refer-input" rows="4" maxlength="500" placeholder="Link or ID — one ID per line for multiple items" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
 
     <button class="btn-primary" onclick="submitRefer()">
       <i data-lucide="send"></i>
@@ -710,7 +710,8 @@ async function loadTasks(silent = false) {
 
     let html = '';
     allTasks.forEach((task, idx) => {
-      let isCompleted = task.completedUsers && task.completedUsers.includes(userId);
+      // Screenshot-proof tasks can be completed repeatedly; duplicate proof is blocked server-side.
+      let isCompleted = false;
       let expired = isExpired(task.expiresAt);
       let completedClass = isCompleted ? 'completed' : '';
       let btnClass = isCompleted ? 'completed-btn' : '';
@@ -746,6 +747,7 @@ async function loadTasks(silent = false) {
             <div class="task-reward">
               <i data-lucide="indian-rupee" class="icon"></i>
               <span>₹${task.reward}</span>
+              ${task.bulkThreshold > 0 && task.bulkReward > task.reward ? `<small style="font-size:11px;color:#00ff88;">Bulk ₹${Number(task.bulkReward).toFixed(2)} from completion #${task.bulkThreshold}</small>` : ''}
               ${expiryBadge}
             </div>
           </div>
@@ -816,6 +818,7 @@ function openTask(taskId) {
     </div>
     <div class="task-detail-title">${escapeHtml(task.title)}</div>
     <div class="task-detail-reward">₹${task.reward}</div>
+    ${task.bulkThreshold > 0 && task.bulkReward > task.reward ? `<div class="task-detail-row"><span class="task-detail-label">Bulk rate</span><span class="task-detail-value">₹${Number(task.bulkReward).toFixed(2)} from completion #${task.bulkThreshold}</span></div>` : ''}
 
     ${descHtml}
 

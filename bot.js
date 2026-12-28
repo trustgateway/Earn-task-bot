@@ -671,6 +671,8 @@ const taskSchema = new mongoose.Schema({
   taskId: { type: String, required: true, unique: true },
   title: { type: String, default: "" },
   reward: { type: Number, default: 0 },
+  bulkThreshold: { type: Number, default: 0 },
+  bulkReward: { type: Number, default: 0 },
   link: { type: String, default: "" },
   description: { type: String, default: "" },
   taskType: { type: String, default: "photo" },
@@ -710,11 +712,40 @@ const taskSubmissionSchema = new mongoose.Schema({
   taskId: { type: String, required: true },
   taskTitle: { type: String, required: true },
   reward: { type: Number, required: true },
+  bulkThreshold: { type: Number, default: 0 },
+  bulkReward: { type: Number, default: 0 },
+  proofKey: { type: String, default: undefined },
+  batchId: { type: String, default: "" },
+  approvedCount: { type: Number, default: 0 },
+  approvedBy: { type: String, default: "" },
+  approvedAt: { type: Date, default: null },
   photoFileId: { type: String, required: true },
   status: { type: String, default: "Pending" },
   createdAt: { type: Date, default: Date.now }
 });
+taskSubmissionSchema.index({ taskId: 1, userId: 1, proofKey: 1 }, { unique: true, partialFilterExpression: { proofKey: { $type: "string" }, status: { $in: ["Pending", "Approved"] } } });
 const TaskSubmission = mongoose.models.TaskSubmission || mongoose.model("TaskSubmission", taskSubmissionSchema);
+
+async function createTaskSubmissionRecord(values, task, proofKey) {
+  var key = proofKey || undefined;
+  if (key) {
+    var priorSubmissions = await TaskSubmission.find({ taskId: task.taskId, userId: values.userId, status: { $in: ["Pending", "Approved"] } }).select("proofKey photoFileId").lean();
+    var duplicate = priorSubmissions.some(function(existing) {
+      if (existing.proofKey === key) return true;
+      var storedValue = String(existing.photoFileId || "");
+      var isReferral = /^REFER:\s*/i.test(storedValue);
+      if (isReferral) storedValue = storedValue.replace(/^REFER:\s*/i, "");
+      return normalizeTaskProofKey(storedValue, isReferral ? "referral" : "photo") === key;
+    });
+    if (duplicate) return null;
+  }
+  try {
+    return await TaskSubmission.create(Object.assign({}, values, taskSubmissionRewardSnapshot(task), key ? { proofKey: key } : {}));
+  } catch (error) {
+    if (error && error.code === 11000 && key) return null;
+    throw error;
+  }
+}
 
 const withdrawalSchema = new mongoose.Schema({
   withdrawalId: { type: String, required: true, unique: true },
@@ -994,7 +1025,7 @@ const newUserLogSchema = new mongoose.Schema({
 const NewUserLog = mongoose.models.NewUserLog || mongoose.model("NewUserLog", newUserLogSchema);
 
 const DEFAULT_KEYBOARD_LAYOUT = [
-  { name: `📋 ${toSmallCaps("Bot Task")}`, key: "btn_tasks", row: 0, hidden: false, style: "" },
+  { name: "📋 Task", key: "btn_tasks", row: 0, hidden: false, style: "" },
   { name: `💸 ${toSmallCaps("My Balance")}`, key: "btn_balance", row: 0, hidden: false, style: "" },
   { name: `🎁 ${toSmallCaps("Gift Code")}`, key: "btn_gift", row: 1, hidden: false, style: "" },
   { name: `⚡ ${toSmallCaps("Quick Pay")}`, key: "btn_quickpay", row: 1, hidden: false, style: "" },
@@ -1226,7 +1257,9 @@ async function buildKeyboardFromLayout(userId) {
     var rowButtons = layout.filter(function(b) { return b.row === r && !b.hidden; });
     if (rowButtons.length > 0) {
       var row = rowButtons.map(function(btn) {
-        var b = { text: btn.name };
+        var label = btn.name;
+        if (btn.key === "btn_tasks" && (label === "TASK" || label === "📋 " + toSmallCaps("Bot Task"))) label = "📋 Task";
+        var b = { text: label };
         if (btn.style && ["primary", "success", "danger"].indexOf(btn.style) >= 0) b.style = btn.style;
         return b;
       });
@@ -2760,13 +2793,13 @@ function linkedTaskAccountLabel(account) {
   return (account.username ? "@" + account.username : (account.firstName || "Telegram account")) + (account.phone ? " · " + maskTgPhone(account.phone) : "");
 }
 
-var MANAGE_TASKS_TEXT = "💡 <b>HERE YOU CAN MANAGE YOUR TASKS</b>\n\n<b>SELECT A TASK TO VIEW, EDIT, OR DELETE IT.</b>";
+var MANAGE_TASKS_TEXT = "💡 <b>Here you can manage your tasks</b>\n\n<b>Select a task to view, edit, or delete it.</b>";
 
 async function renderTaskModePicker(ctx) {
   var kb = new InlineKeyboard()
     .row({ text: "📸 Screenshot Proof", callback_data: "task_add_screenshot", style: "primary" }, { text: "🤖 Auto Refer Verify", callback_data: "task_add_auto_refer", style: "success" })
     .row({ text: "🔙 Back", callback_data: "manage_tasks_menu", style: "primary" });
-  await ctx.editMessageText("<b>ADD NEW TASK</b>\n\nChoose the verification mode for this task:", { parse_mode: "HTML", reply_markup: kb }).catch(() => { });
+  await ctx.editMessageText("<b>Add New Task</b>\n\nChoose the verification mode for this task:", { parse_mode: "HTML", reply_markup: kb }).catch(() => { });
 }
 
 async function renderTaskManager(ctx) {
@@ -2788,9 +2821,9 @@ async function renderTaskManager(ctx) {
       { text: active ? "🟢" : "🔴", callback_data: "task_toggle_" + id, style: active ? "success" : "danger" }
     );
   });
-  kb.row({ text: "➕ ADD NEW TASK", callback_data: "task_add_new", style: "success" }, { text: "🔍 SEARCH TASK", callback_data: "task_search", style: "primary" });
-  if (owner) kb.row({ text: "👤 TELEGRAM ACCOUNTS (" + accountCount + ")", callback_data: "tg_accounts_manage", style: "primary" });
-  kb.row({ text: "➕ ADD CHANNEL FOR TASK ALERT", callback_data: "task_alert_channel_add", style: "primary" });
+  kb.row({ text: "➕ Add new task", callback_data: "task_add_new", style: "success" }, { text: "🔍 Search task", callback_data: "task_search", style: "primary" });
+  if (owner) kb.row({ text: "👤 Telegram accounts (" + accountCount + ")", callback_data: "tg_accounts_manage", style: "primary" });
+  kb.row({ text: "➕ Add channel for task alert", callback_data: "task_alert_channel_add", style: "primary" });
   kb.row({ text: "🔙 Back", callback_data: "admin", style: "primary" });
   if (ctx.callbackQuery) await ctx.editMessageText(MANAGE_TASKS_TEXT, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
   else await ctx.reply(MANAGE_TASKS_TEXT, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
@@ -2873,6 +2906,7 @@ async function renderTaskDetails(ctx, taskId) {
   var autoRefer = task.verifyMode === "auto_refer";
   var bodyText = "Task ID: <code>" + escapeHtml(task.taskId) + "</code>\nTitle: " + escapeHtml(task.title || "Untitled") + "\nReward: " + RUPEE + Number(task.reward || 0).toFixed(2) + "\nLink: " + escapeHtml(task.link || "Not Set") + "\nMode: " + (autoRefer ? "🤖 Auto Refer Verify" : "📸 Screenshot Proof") + "\nStatus: " + (task.isActive !== false ? "🟢 Active" : "🔴 Inactive") + "\nCompleted: " + ((task.completedUsers || []).length) + " users";
   if (task.description) bodyText += "\nDescription: " + escapeHtml(task.description);
+  if (!autoRefer && Number(task.bulkThreshold || 0) > 0 && Number(task.bulkReward || 0) > Number(task.reward || 0)) bodyText += "\nBulk Rate: " + RUPEE + Number(task.bulkReward).toFixed(2) + " from completion #" + Number(task.bulkThreshold);
   if (autoRefer) {
     var stats = await Promise.all([
       TaskSubmission.countDocuments({ taskId: task.taskId }),
@@ -2900,6 +2934,7 @@ async function renderTaskEditPage(ctx, taskId) {
   if (!task) return ctx.answerCallbackQuery({ text: "Task not found", show_alert: true }).catch(() => { });
   var autoRefer = task.verifyMode === "auto_refer";
   var body = "🆔 <code>" + escapeHtml(task.taskId) + "</code>\n📄 " + escapeHtml(task.title || "Untitled") + "\n💰 Reward: " + RUPEE + Number(task.reward || 0).toFixed(2) + "\n🔗 Link: " + escapeHtml(task.link || "Not Set") + "\n📝 Description: " + escapeHtml(task.description || "Not Set");
+  if (!autoRefer && Number(task.bulkThreshold || 0) > 0 && Number(task.bulkReward || 0) > Number(task.reward || 0)) body += "\n📈 Bulk Rate: " + RUPEE + Number(task.bulkReward).toFixed(2) + " from completion #" + Number(task.bulkThreshold);
   var kb = new InlineKeyboard()
     .row(
       { text: autoRefer ? "📸 Screenshot Proof" : "📸 Screenshot Proof ✓", callback_data: "task_set_mode_screenshot_" + task.taskId, style: autoRefer ? "primary" : "success" },
@@ -2917,7 +2952,7 @@ async function renderTaskEditPage(ctx, taskId) {
   }
   kb.row({ text: "🗑️ Delete Task", callback_data: "task_delete_" + task.taskId, style: "danger" })
     .row({ text: "🔙 Back to Manage Tasks", callback_data: "manage_tasks_menu", style: "primary" });
-  await ctx.editMessageText("<b>EDIT TASK · " + (autoRefer ? "AUTO REFER VERIFY" : "SCREENSHOT PROOF") + "</b>\n\n<blockquote>" + body + "</blockquote>", { parse_mode: "HTML", reply_markup: kb }).catch(() => { });
+  await ctx.editMessageText("<b>Edit Task · " + (autoRefer ? "Auto Refer Verify" : "Screenshot Proof") + "</b>\n\n<blockquote>" + body + "</blockquote>", { parse_mode: "HTML", reply_markup: kb }).catch(() => { });
 }
 
 bot.callbackQuery(/^(?:task_view_|view_task_)/, async (ctx) => {
@@ -3181,7 +3216,7 @@ function createTaskDraft(userId, verifyMode) {
   var newTaskId = "T" + Date.now().toString().slice(-10);
   global.taskCreation = global.taskCreation || {};
   global.taskCreation[userId] = {
-    taskId: newTaskId, title: null, reward: null, link: null, description: null,
+    taskId: newTaskId, title: null, reward: null, bulkThreshold: 0, bulkReward: 0, link: null, description: null,
     expiryMinutes: null, verifyMode: verifyMode === "auto_refer" ? "auto_refer" : "screenshot",
     targetBot: "", keywords: [], verifyApiUrl: "", verifyApiToken: "", telegramAccountId: "", telegramAccount: ""
   };
@@ -3218,7 +3253,7 @@ async function renderCreateTaskPanel(ctx) {
   var temp = global.taskCreation && global.taskCreation[ctx.from.id];
   if (!temp) return ctx.answerCallbackQuery({ text: "Session expired", show_alert: true }).catch(() => { });
   var autoRefer = temp.verifyMode === "auto_refer";
-  var bodyText = "Task ID: <code>" + escapeHtml(temp.taskId) + "</code>\nMode: " + (autoRefer ? "🤖 Auto Refer Verify" : "📸 Screenshot Proof") + "\n\nTask Name: " + escapeHtml(temp.title || "Not Set") + " " + (temp.title ? "✅" : "—") + "\nReward: " + (temp.reward ? RUPEE + temp.reward : "Not Set") + " " + (temp.reward ? "✅" : "—") + "\nLink: " + escapeHtml(temp.link || "Not Set") + " " + (temp.link ? "✅" : "—") + "\nDescription: " + escapeHtml(temp.description || "Not Set") + "\nTime Limit: " + (temp.expiryMinutes ? formatMinutes(temp.expiryMinutes) : "Not Set");
+  var bodyText = "Task ID: <code>" + escapeHtml(temp.taskId) + "</code>\nMode: " + (autoRefer ? "🤖 Auto Refer Verify" : "📸 Screenshot Proof") + "\n\nTask Name: " + escapeHtml(temp.title || "Not Set") + " " + (temp.title ? "✅" : "—") + "\nReward: " + (temp.reward ? RUPEE + temp.reward : "Not Set") + " " + (temp.reward ? "✅" : "—") + "\nLink: " + escapeHtml(temp.link || "Not Set") + " " + (temp.link ? "✅" : "—") + "\nDescription: " + escapeHtml(temp.description || "Not Set") + "\nBulk Rate: " + (temp.bulkThreshold > 0 && temp.bulkReward > 0 ? RUPEE + temp.bulkReward + " from completion #" + temp.bulkThreshold : "Off") + "\nTime Limit: " + (temp.expiryMinutes ? formatMinutes(temp.expiryMinutes) : "Not Set");
   var text = "<b>Create New " + (autoRefer ? "Auto Refer" : "Screenshot Proof") + " Task</b>\n\n<blockquote>" + bodyText + "</blockquote>";
   var kb = new InlineKeyboard()
     .row({ text: "Task Name", callback_data: "task_field_name", style: "primary" })
@@ -3233,7 +3268,8 @@ async function renderCreateTaskPanel(ctx) {
       .row({ text: "🔌 Set Verify API URL", callback_data: "ar_draft_api_url", style: "primary" })
       .row({ text: "🔐 Set API Token", callback_data: "ar_draft_api_token", style: "primary" });
   } else {
-    kb.row({ text: "Time Limit", callback_data: "task_field_timelimit", style: "primary" });
+    kb.row({ text: "Bulk Rate", callback_data: "task_field_bulk", style: "primary" })
+      .row({ text: "Time Limit", callback_data: "task_field_timelimit", style: "primary" });
   }
   text = "<b>Create New " + (autoRefer ? "Auto Refer Verify" : "Screenshot Proof") + " Task</b>\n\n<blockquote>" + bodyText + "</blockquote>";
   kb.row({ text: "Generate", callback_data: "task_field_submit", style: "success" })
@@ -3254,6 +3290,15 @@ bot.callbackQuery("task_field_reward", async (ctx) => {
   if (!(await isAdmin(ctx.from.id))) return;
   userState[ctx.from.id] = "TASK_FIELD_REWARD";
   await ctx.editMessageText(toSmallCaps("Enter Reward") + "\n\nSend amount in INR:", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "task_create_start", style: "primary" }]] } }).catch(() => { });
+});
+
+bot.callbackQuery("task_field_bulk", async (ctx) => {
+  ctx.answerCallbackQuery().catch(() => { });
+  if (!(await isAdmin(ctx.from.id))) return;
+  var temp = global.taskCreation && global.taskCreation[ctx.from.id];
+  if (!temp || temp.verifyMode === "auto_refer") return ctx.answerCallbackQuery({ text: "Bulk Rate is available for Screenshot Proof tasks", show_alert: true }).catch(() => { });
+  userState[ctx.from.id] = "TASK_FIELD_BULK_THRESHOLD";
+  await ctx.editMessageText("<b>Set Bulk Rate</b>\n\nSend the approved completion number where the higher reward starts. Example: 3 means completions 1–2 use the normal reward; completion 3 onward uses the Bulk Rate.\n\nSend 0 to turn Bulk Rate off.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "task_create_start", style: "primary" }]] } }).catch(() => { });
 });
 
 bot.callbackQuery("task_field_link", async (ctx) => {
@@ -3313,6 +3358,7 @@ bot.callbackQuery("task_field_submit", async (ctx) => {
   if (temp.verifyMode === "auto_refer" && !temp.targetBot) missing.push("Target Bot");
   if (temp.verifyMode === "auto_refer" && !temp.verifyApiUrl) missing.push("Verify API URL");
   if (temp.verifyMode === "auto_refer" && !temp.verifyApiToken) missing.push("Verify API Token");
+  if (temp.verifyMode === "screenshot" && Number(temp.bulkThreshold || 0) > 0 && Number(temp.bulkReward || 0) <= Number(temp.reward || 0)) missing.push("Bulk Rate greater than normal reward");
   if (missing.length > 0) return ctx.answerCallbackQuery({ text: "Missing: " + missing.join(", "), show_alert: true }).catch(() => { });
   var alertChannel = await getConfig("default_task_alert_channel", "Not Set");
   var expiresAt = null;
@@ -3320,7 +3366,8 @@ bot.callbackQuery("task_field_submit", async (ctx) => {
   var autoRefer = temp.verifyMode === "auto_refer";
   try {
     await Task.create({
-      taskId: temp.taskId, title: temp.title, reward: temp.reward, link: temp.link,
+      taskId: temp.taskId, title: temp.title, reward: temp.reward,
+      bulkThreshold: autoRefer ? 0 : Number(temp.bulkThreshold || 0), bulkReward: autoRefer ? 0 : Number(temp.bulkReward || 0), link: temp.link,
       description: temp.description || "", taskType: autoRefer ? "refer" : "photo",
       verifyMode: autoRefer ? "auto_refer" : "screenshot",
       targetBot: autoRefer ? temp.targetBot : "", keywords: autoRefer ? (temp.keywords || []) : [],
@@ -6152,20 +6199,27 @@ async function submitTaskReferValue(ctx, taskId, referValue) {
   var task = await Task.findOne({ taskId: taskId });
   if (!task) return ctx.reply("❌ Task not found").catch(() => { });
   if (task.verifyMode === "auto_refer") return ctx.reply("Auto Refer tasks are verified with the Verify button. You do not need to send a referral link or number.", { reply_markup: { inline_keyboard: [[{ text: "✅ Verify", callback_data: "task_verify_" + taskId, style: "success" }]] } }).catch(() => { });
-  if (task.completedUsers.indexOf(userId) >= 0) return ctx.reply("❌ Already completed!").catch(() => { });
   if (task.expiresAt && new Date(task.expiresAt) <= new Date()) return ctx.reply("❌ Task expired!").catch(() => { });
   var cleanValue = String(referValue || "").trim().slice(0, 500);
   if (!cleanValue) return ctx.reply("❌ Send a referral link, user ID, number, or forward the confirmation message.").catch(() => { });
-  var submissionId = Math.floor(100000 + Math.random() * 900000).toString() + Date.now().toString().slice(-3);
   var user = await getUser(userId);
-  await TaskSubmission.create({ submissionId: submissionId, userId: userId, userName: user.firstName || "User", taskId: task.taskId, taskTitle: task.title, reward: task.reward, photoFileId: "REFER: " + cleanValue, status: "Pending" });
+  var result = await createTaskReferralSubmissions(task, userId, user.firstName || "User", cleanValue);
+  if (result.error === "too_many") return ctx.reply("❌ Submit at most 20 IDs in one message.").catch(() => { });
+  if (result.error === "multiple_ids_only") return ctx.reply("❌ For multiple IDs, send only numeric IDs, one per line.").catch(() => { });
+  if (result.error === "duplicate_in_batch") return ctx.reply("❌ The same ID appears more than once in your message. Remove duplicates and try again.").catch(() => { });
+  if (result.error || !result.records.length) return ctx.reply("❌ These ID(s) or referral were already submitted for this task. Send new ID(s).").catch(() => { });
   var alertChannel = task.alertChannel && task.alertChannel !== "Not Set" ? task.alertChannel : await getConfig("default_task_alert_channel", "Not Set");
   if (alertChannel && alertChannel !== "Not Set") {
-    var caption = "<b>NEW TASK SUBMISSION</b>\n\nUser: <a href=\"tg://user?id=" + userId + "\">" + escapeHtml(user.firstName || "User") + " (" + userId + ")</a>\nTask: " + escapeHtml(task.title) + "\nReward: " + RUPEE + task.reward + "\nSubmission: " + escapeHtml(cleanValue) + "\nMode: " + (task.verifyMode === "auto_refer" ? "Auto Refer Verify" : "Refer");
-    var kb = { inline_keyboard: [[{ text: "Approve ✅", callback_data: "task_app_" + submissionId, style: "success" }, { text: "Reject ❌", callback_data: "task_rej_" + submissionId, style: "danger" }]] };
-    await ctx.api.sendMessage(alertChannel, caption, { parse_mode: "HTML", reply_markup: kb }).catch(() => { });
+    for (var itemIndex = 0; itemIndex < result.records.length; itemIndex++) {
+      var record = result.records[itemIndex];
+      var value = record.photoFileId.replace(/^REFER:\s*/, "");
+      var itemSuffix = result.batchId ? "\nItem " + (itemIndex + 1) + " of " + result.records.length + " · Batch <code>" + escapeHtml(result.batchId) + "</code>" : "";
+      var caption = "<b>New task submission</b>" + itemSuffix + "\n\nUser: <a href=\"tg://user?id=" + userId + "\">" + escapeHtml(user.firstName || "User") + " (" + userId + ")</a>\nTask: " + escapeHtml(task.title) + "\nReward: " + taskRewardDisplay(task) + "\nSubmission: <code>" + escapeHtml(value) + "</code>";
+      await ctx.api.sendMessage(alertChannel, caption, { parse_mode: "HTML", reply_markup: taskReviewKeyboard(record.submissionId, false, result.batchId) }).catch(() => { });
+    }
   }
-  return ctx.reply("Task Submitted!\n\nTask: " + escapeHtml(task.title) + "\nReward: " + RUPEE + task.reward + "\n\nWait for admin approval.", { parse_mode: "HTML", reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
+  var duplicateNote = result.duplicates ? "\nSkipped " + result.duplicates + " duplicate ID/referral(s)." : "";
+  return ctx.reply("Task Submitted!\n\nTask: " + escapeHtml(task.title) + "\nItems submitted: " + result.records.length + duplicateNote + "\n\nWait for admin approval.", { parse_mode: "HTML", reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
   } catch (error) {
     console.error("Task referral submission error:", error && error.message || error);
     return ctx.reply("❌ We could not record your task submission. Please try again.").catch(() => { });
@@ -6890,11 +6944,36 @@ async function handleAdminTextInput(ctx, text, userId, state) {
     if (state === "TASK_FIELD_REWARD") {
       delete userState[userId];
       var amtR = parseFloat(text);
-      if (isNaN(amtR) || amtR <= 0) { await ctx.reply("❌ Invalid amount!", { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "task_create_start", style: "primary" }]] } }).catch(() => { }); return true; }
+      if (!Number.isFinite(amtR) || amtR <= 0) { await ctx.reply("❌ Invalid amount!", { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "task_create_start", style: "primary" }]] } }).catch(() => { }); return true; }
       var tempR = global.taskCreation && global.taskCreation[userId];
       if (!tempR) { await ctx.reply("❌ Session expired", { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "task_create_start", style: "primary" }]] } }).catch(() => { }); return true; }
       tempR.reward = amtR;
       await ctx.reply("✅ Reward: " + RUPEE + amtR, { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "task_create_start", style: "primary" }]] } }).catch(() => { });
+      return true;
+    }
+    if (state === "TASK_FIELD_BULK_THRESHOLD") {
+      var tempBulk = global.taskCreation && global.taskCreation[userId];
+      var threshold = Number(text.trim());
+      if (!tempBulk) { delete userState[userId]; await ctx.reply("❌ Session expired").catch(() => { }); return true; }
+      if (!Number.isInteger(threshold) || threshold < 0) { await ctx.reply("❌ Send a whole number (0 or greater). Try again."); return true; }
+      if (threshold === 0) {
+        tempBulk.bulkThreshold = 0; tempBulk.bulkReward = 0; delete userState[userId];
+        await ctx.reply("✅ Bulk Rate turned off.", { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "task_create_start", style: "primary" }]] } }).catch(() => { });
+        return true;
+      }
+      tempBulk.bulkThreshold = threshold;
+      userState[userId] = "TASK_FIELD_BULK_REWARD";
+      await ctx.reply("Now send the higher reward amount in INR. It must be greater than the normal reward (" + RUPEE + Number(tempBulk.reward || 0).toFixed(2) + "). This rate starts from approved completion number " + threshold + ".");
+      return true;
+    }
+    if (state === "TASK_FIELD_BULK_REWARD") {
+      var tempBulkReward = global.taskCreation && global.taskCreation[userId];
+      var bulkAmount = Number(text.trim());
+      if (!tempBulkReward) { delete userState[userId]; await ctx.reply("❌ Session expired").catch(() => { }); return true; }
+      if (!Number.isFinite(bulkAmount) || bulkAmount <= Number(tempBulkReward.reward || 0)) { await ctx.reply("❌ Bulk Rate must be a valid amount greater than the normal reward. Try again."); return true; }
+      tempBulkReward.bulkReward = bulkAmount;
+      delete userState[userId];
+      await ctx.reply("✅ Bulk Rate: " + RUPEE + bulkAmount.toFixed(2) + " from completion #" + tempBulkReward.bulkThreshold + ".", { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "task_create_start", style: "primary" }]] } }).catch(() => { });
       return true;
     }
     if (state === "TASK_FIELD_LINK") {
@@ -7220,18 +7299,18 @@ bot.on("message:photo", async (ctx, next) => {
     var taskId = state.replace("WAITING_TASK_PHOTO_", "");
     var task = await Task.findOne({ taskId: taskId });
     if (!task) { delete userState[userId]; return ctx.reply("Task not found!").catch(() => { }); }
-    if (task.completedUsers.indexOf(userId) >= 0) { delete userState[userId]; return ctx.reply("Already completed!").catch(() => { }); }
     if (task.expiresAt && new Date(task.expiresAt) <= new Date()) { delete userState[userId]; return ctx.reply("Task expired!").catch(() => { }); }
     var photo = ctx.message.photo[ctx.message.photo.length - 1];
     var submissionId = Math.floor(100000 + Math.random() * 900000).toString();
-    await TaskSubmission.create({ submissionId: submissionId, userId: userId, userName: ctx.from.first_name || "User", taskId: task.taskId, taskTitle: task.title, reward: task.reward, photoFileId: photo.file_id, status: "Pending" });
+    var createdSubmission = await createTaskSubmissionRecord({ submissionId: submissionId, userId: userId, userName: ctx.from.first_name || "User", taskId: task.taskId, taskTitle: task.title, reward: task.reward, photoFileId: photo.file_id, status: "Pending" }, task, normalizeTaskProofKey(photo.file_id, "photo"));
+    if (!createdSubmission) { delete userState[userId]; return ctx.reply("This screenshot was already submitted for this task.").catch(() => { }); }
     delete userState[userId];
     await ctx.reply("Task Submitted!\n\nTask: " + task.title + "\nReward: " + RUPEE + task.reward + "\n\n🕐 Wait for admin approval.", { parse_mode: "HTML", reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
     var alertChannel = await getConfig("default_task_alert_channel", "Not Set");
     if (alertChannel && alertChannel !== "Not Set") {
       var userLink = '<a href="tg://user?id=' + userId + '">' + (ctx.from.first_name || "User") + " (" + userId + ")</a>";
       var caption = "<b>NEW TASK SUBMISSION</b>\n\nUser: " + userLink + "\nTask: " + task.title + "\nReward: " + RUPEE + task.reward + "\nLink: " + task.link + "\nType: Screenshot";
-      var kb = { inline_keyboard: [[{ text: "Approve ✅", callback_data: "task_app_" + submissionId, style: "success" }, { text: "Reject ❌", callback_data: "task_rej_" + submissionId, style: "danger" }]] };
+      var kb = taskReviewKeyboard(submissionId, true);
       try { await ctx.api.sendPhoto(alertChannel, photo.file_id, { caption: caption, parse_mode: "HTML", reply_markup: kb }).catch(() => { }); } catch (e) { }
     }
     return;
@@ -7382,7 +7461,6 @@ bot.on("message", async (ctx, next) => {
   var typedAutoRefer = task.verifyMode === "auto_refer" && typeof msg2.text === "string" && msg2.text.trim().length > 0;
   if (!isForwarded2 && !typedAutoRefer) return next();
   delete userState[userId];
-  if (task.completedUsers.indexOf(userId) >= 0) return ctx.reply("❌ Already completed!").catch(() => { });
   if (task.expiresAt && new Date(task.expiresAt) <= new Date()) return ctx.reply("❌ Task expired!").catch(() => { });
   var referValue = "";
   if (msg2.forward_origin) {
@@ -7396,14 +7474,15 @@ bot.on("message", async (ctx, next) => {
   if (!referValue) referValue = "Forwarded message";
   var submissionId = Math.floor(100000 + Math.random() * 900000).toString();
   var user = await getUser(userId);
-  await TaskSubmission.create({ submissionId: submissionId, userId: userId, userName: user.firstName || "User", taskId: task.taskId, taskTitle: task.title, reward: task.reward, photoFileId: "REFER: " + referValue, status: "Pending" });
+  var createdSubmission = await createTaskSubmissionRecord({ submissionId: submissionId, userId: userId, userName: user.firstName || "User", taskId: task.taskId, taskTitle: task.title, reward: task.reward, photoFileId: "REFER: " + referValue, status: "Pending" }, task, normalizeTaskProofKey(referValue, "referral"));
+  if (!createdSubmission) return ctx.reply("❌ This ID or referral was already submitted for this task. Send a new one.").catch(() => { });
   var alertChannel = await getConfig("default_task_alert_channel", "Not Set");
   if (alertChannel && alertChannel !== "Not Set") {
     var forwardedMsgId = null;
     try { var fwd = await ctx.api.forwardMessage(alertChannel, ctx.chat.id, ctx.message.message_id); forwardedMsgId = fwd.message_id; } catch (e) { }
     var userLink = '<a href="tg://user?id=' + userId + '">' + (user.firstName || "User") + " (" + userId + ")</a>";
     var caption = "<b>NEW TASK SUBMISSION</b>\n\nUser: " + userLink + "\nTask: " + task.title + "\nReward: " + RUPEE + task.reward + "\nLink: " + task.link + "\nType: Refer";
-    var kb = { inline_keyboard: [[{ text: "Approve ✅", callback_data: "task_app_" + submissionId, style: "success" }, { text: "Reject ❌", callback_data: "task_rej_" + submissionId, style: "danger" }]] };
+    var kb = taskReviewKeyboard(submissionId, false);
     var sendOpts = { parse_mode: "HTML", reply_markup: kb };
     if (forwardedMsgId) sendOpts.reply_parameters = { message_id: forwardedMsgId };
     try { await ctx.api.sendMessage(alertChannel, caption, sendOpts).catch(() => { }); } catch (e) { }
@@ -7416,11 +7495,14 @@ bot.callbackQuery(/^do_task_/, async (ctx) => {
   var taskId = ctx.callbackQuery.data.replace("do_task_", "");
   var task = await Task.findOne({ taskId: taskId });
   if (!task) return ctx.answerCallbackQuery({ text: "Task not found", show_alert: true }).catch(() => { });
-  if (task.completedUsers.indexOf(userId) >= 0) return ctx.answerCallbackQuery({ text: "You have already submitted this task!", show_alert: true }).catch(() => { });
   if (task.expiresAt && new Date(task.expiresAt) <= new Date()) { await ctx.answerCallbackQuery({ text: "Task expired", show_alert: true }).catch(() => { }); return ctx.editMessageText("<b>Task Expired</b>", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "back_to_tasks", style: "primary" }]] } }).catch(() => { }); }
   await ctx.answerCallbackQuery().catch(() => { });
   var autoRefer = task.verifyMode === "auto_refer";
-  var bodyText = "Task Name: " + escapeHtml(task.title) + "\nReward: " + RUPEE + task.reward + "\n" + (autoRefer ? ("Verification: Auto Refer Verify\nTarget Bot: @" + escapeHtml(task.targetBot || "Not Set") + "\nKeywords: " + escapeHtml(formatTaskKeywords(task.keywords))) : ("Link: " + escapeHtml(task.link)));
+  var userApprovedCount = await TaskSubmission.countDocuments({ taskId: task.taskId, userId: userId, status: "Approved" });
+  var bulkProgress = Number(task.bulkThreshold || 0) > 0 && Number(task.bulkReward || 0) > Number(task.reward || 0)
+    ? "\nApproved: " + userApprovedCount + "/" + Number(task.bulkThreshold) + (userApprovedCount < Number(task.bulkThreshold) ? " (" + (Number(task.bulkThreshold) - userApprovedCount) + " more needed for Bulk Rate)" : " (Bulk Rate active)")
+    : "\nApproved: " + userApprovedCount + " times";
+  var bodyText = "Task Name: " + escapeHtml(task.title) + "\nReward: " + taskRewardDisplay(task) + bulkProgress + "\n" + (autoRefer ? ("Verification: Auto Refer Verify\nTarget Bot: @" + escapeHtml(task.targetBot || "Not Set") + "\nKeywords: " + escapeHtml(formatTaskKeywords(task.keywords))) : ("Link: " + escapeHtml(task.link)));
   var taskButtons = [];
   if (autoRefer) {
     var startUrl = task.button && task.button.url ? task.button.url : task.link;
@@ -7481,7 +7563,7 @@ bot.callbackQuery(/^task_verify_/, async (ctx) => {
       user.balance = (Number(user.balance) || 0) + reward;
       await user.save();
       var submissionId = "AR" + Date.now().toString(36).toUpperCase() + crypto.randomBytes(4).toString("hex").toUpperCase();
-      await TaskSubmission.create({ submissionId: submissionId, userId: userId, userName: user.firstName || "User", taskId: task.taskId, taskTitle: task.title, reward: reward, photoFileId: "AUTO_VERIFIED: @" + String(task.targetBot || ""), status: "Approved" }).catch(function(error) {
+      await createTaskSubmissionRecord({ submissionId: submissionId, userId: userId, userName: user.firstName || "User", taskId: task.taskId, taskTitle: task.title, reward: reward, photoFileId: "AUTO_VERIFIED: @" + String(task.targetBot || ""), status: "Approved" }, task).catch(function(error) {
         console.error("Auto Refer submission record error:", error && error.message || error);
       });
       await logBalanceHistory(userId, "Task Auto-Verified (" + task.title + ")", reward).catch(function(error) { console.error("Auto Refer balance log error:", error && error.message || error); });
@@ -7503,7 +7585,7 @@ bot.callbackQuery("back_to_tasks", async (ctx) => {
   var tasks = await Task.find({ isActive: { $ne: false }, isComplete: true }).sort({ createdAt: -1 }).lean();
   if (!tasks || tasks.length === 0) return ctx.editMessageText("<b>Available Tasks</b>\n\nNo tasks available.", { parse_mode: "HTML" }).catch(() => { });
   var taskButtons = [];
-  tasks.forEach(function(t) { taskButtons.push([{ text: t.title + " (" + RUPEE + t.reward + ")", callback_data: "do_task_" + t.taskId, style: "primary" }]); });
+  tasks.forEach(function(t) { taskButtons.push([{ text: t.title + " (" + taskRewardDisplay(t) + ")", callback_data: "do_task_" + t.taskId, style: "primary" }]); });
   taskButtons.push([{ text: "Back", callback_data: "back_to_balance", style: "primary" }]);
   return ctx.editMessageText("<b>Available Tasks</b>", { reply_markup: { inline_keyboard: taskButtons }, parse_mode: "HTML" }).catch(() => { });
 });
@@ -7520,7 +7602,6 @@ bot.callbackQuery(/^task_upload_/, async (ctx) => {
   var task = await Task.findOne({ taskId: taskId });
   if (!task) return ctx.answerCallbackQuery({ text: "Task not found", show_alert: true }).catch(() => { });
   if (task.verifyMode === "auto_refer") return ctx.answerCallbackQuery({ text: "This task uses Auto Refer Verify. Use the referral submission option.", show_alert: true }).catch(() => { });
-  if (task.completedUsers.indexOf(userId) >= 0) return ctx.answerCallbackQuery({ text: "Already submitted!", show_alert: true }).catch(() => { });
   await ctx.answerCallbackQuery().catch(() => { });
   userState[userId] = "WAITING_TASK_PHOTO_" + taskId;
   await ctx.editMessageText("<b>Upload Screenshot</b>\n\nSend your task completion screenshot:\n\nTask: " + task.title + "\nReward: " + RUPEE + task.reward, { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "canc_task", style: "danger" }]] } }).catch(() => { });
@@ -7532,33 +7613,189 @@ bot.callbackQuery(/^task_refer_/, async (ctx) => {
   var task = await Task.findOne({ taskId: taskId });
   if (!task) return ctx.answerCallbackQuery({ text: "Task not found", show_alert: true }).catch(() => { });
   if (task.verifyMode === "auto_refer") return ctx.answerCallbackQuery({ text: "Use the Verify button for this task; no referral details are needed.", show_alert: true }).catch(() => { });
-  if (task.completedUsers.indexOf(userId) >= 0) return ctx.answerCallbackQuery({ text: "Already submitted!", show_alert: true }).catch(() => { });
   await ctx.answerCallbackQuery().catch(() => { });
   userState[userId] = "TASK_REFER_" + taskId;
   var referPrompt = task.verifyMode === "auto_refer"
     ? "<b>Auto Refer Verify</b>\n\nOpen @" + escapeHtml(task.targetBot || "target bot") + " and complete the task. Then send the referral link, user ID, or number returned by that bot.\n\nKeyword filter: " + escapeHtml(formatTaskKeywords(task.keywords)) + "\n\nTask: " + escapeHtml(task.title) + "\nReward: " + RUPEE + task.reward
-    : "<b>Send Refer Link / Number</b>\n\nSend refer link OR your 10-digit number:\n\nExamples:\n• https://t.me/yourlink\n• 9876543210\n• (forwarded message)\n\nTask: " + escapeHtml(task.title) + "\nReward: " + RUPEE + task.reward;
+    : "<b>Send Refer Link / Number</b>\n\nSend a refer link or user ID. For multiple IDs, send one numeric ID per line (up to 20). An ID already submitted for this task cannot be reused.\n\nExamples:\n• https://t.me/yourlink\n• 9876543210\n• 9876543211\n9876543212\n\nTask: " + escapeHtml(task.title) + "\nReward: " + taskRewardDisplay(task);
   await ctx.editMessageText(referPrompt, { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "canc_task", style: "danger" }]] } }).catch(() => { });
 });
 
-bot.callbackQuery(/^task_app_/, async (ctx) => {
+function normalizeTaskProofKey(value, kind) {
+  var clean = String(value || "").trim().normalize("NFKC");
+  if (!clean) return undefined;
+  if (/^\d{5,15}$/.test(clean)) return "id:" + clean;
+  if (kind === "photo") return "photo:" + clean;
+  try {
+    var parsed = new URL(/^https?:\/\//i.test(clean) ? clean : "https://" + clean);
+    parsed.hash = "";
+    parsed.hostname = parsed.hostname.toLowerCase();
+    parsed.pathname = parsed.pathname.replace(/\/+$/, "").toLowerCase();
+    return "url:" + parsed.toString().toLowerCase();
+  } catch (e) {
+    return "text:" + clean.replace(/\s+/g, " ").toLowerCase();
+  }
+}
+
+function taskSubmissionRewardSnapshot(task) {
+  return { bulkThreshold: Number(task.bulkThreshold || 0), bulkReward: Number(task.bulkReward || 0) };
+}
+
+function taskRewardDisplay(task) {
+  var normal = Number(task && task.reward || 0);
+  var threshold = Number(task && task.bulkThreshold || 0);
+  var bulk = Number(task && task.bulkReward || 0);
+  return RUPEE + normal.toFixed(2) + (threshold > 0 && bulk > normal ? " · Bulk " + RUPEE + bulk.toFixed(2) + " from #" + threshold : "");
+}
+
+async function createTaskReferralSubmissions(task, userId, userName, rawValue) {
+  var lines = String(rawValue || "").trim().split(/\r?\n/).map(function(line) { return line.trim(); }).filter(Boolean);
+  if (!lines.length) return { error: "empty" };
+  var isMultiId = lines.length > 1 && lines.every(function(line) { return /^\d{5,15}$/.test(line); });
+  if (lines.length > 1 && !isMultiId) return { error: "multiple_ids_only" };
+  if (isMultiId && lines.length > 20) return { error: "too_many" };
+  if (isMultiId && new Set(lines).size !== lines.length) return { error: "duplicate_in_batch" };
+  var batchId = isMultiId ? "B" + Date.now().toString(36).toUpperCase() + crypto.randomBytes(3).toString("hex").toUpperCase() : "";
+  var records = [], duplicates = 0;
+  for (var i = 0; i < lines.length; i++) {
+    var value = lines[i];
+    var submissionId = crypto.randomBytes(4).toString("hex").toUpperCase() + Date.now().toString(36).toUpperCase();
+    var record = await createTaskSubmissionRecord({
+      submissionId: submissionId, userId: userId, userName: userName || "User", taskId: task.taskId,
+      taskTitle: task.title, reward: task.reward, photoFileId: "REFER: " + value, status: "Pending", batchId: batchId
+    }, task, normalizeTaskProofKey(value, "referral"));
+    if (record) records.push(record);
+    else duplicates++;
+  }
+  return { records: records, batchId: batchId, duplicates: duplicates, requested: lines.length };
+}
+
+function taskReviewKeyboard(submissionId, hasScreenshot, batchId) {
+  var rows = [[
+    { text: "Approve ✅", callback_data: "task_app_" + submissionId, style: "success" },
+    { text: "Reject ❌", callback_data: "task_rej_" + submissionId, style: "danger" }
+  ]];
+  if (hasScreenshot) rows.push([{ text: "Approve Without Screenshot", callback_data: "task_app_nophoto_" + submissionId, style: "success" }]);
+  if (batchId) rows.push([{ text: "Approve all IDs in this submission", callback_data: "task_appbatch_" + submissionId, style: "success" }]);
+  rows.push([{ text: "Approve pending batch (same user/task)", callback_data: "task_appall_" + submissionId, style: "success" }]);
+  return { inline_keyboard: rows };
+}
+
+var taskApprovalLocks = new Set();
+async function approveTaskSubmission(submissionId, adminId, adminName) {
+  var pending = await TaskSubmission.findOne({ submissionId: String(submissionId), status: "Pending" }).lean();
+  if (!pending) return { error: "already_processed" };
+  var lockKey = pending.taskId + ":" + pending.userId;
+  if (taskApprovalLocks.has(lockKey)) return { error: "busy" };
+  taskApprovalLocks.add(lockKey);
+  try {
+    var sub = await TaskSubmission.findOne({ submissionId: String(submissionId), status: "Pending" });
+    if (!sub) return { error: "already_processed" };
+    var task = await Task.findOne({ taskId: sub.taskId }).lean();
+    var threshold = Number(sub.bulkThreshold || (task && task.bulkThreshold) || 0);
+    var bulkReward = Number(sub.bulkReward || (task && task.bulkReward) || 0);
+    var approvedBefore = await TaskSubmission.countDocuments({ taskId: sub.taskId, userId: sub.userId, status: "Approved" });
+    var appliedReward = threshold > 0 && bulkReward > Number(sub.reward || 0) && approvedBefore + 1 >= threshold ? bulkReward : Number(sub.reward || 0);
+    var claimed = await TaskSubmission.findOneAndUpdate(
+      { submissionId: String(submissionId), status: "Pending" },
+      { $set: { status: "Approved", reward: appliedReward, approvedCount: approvedBefore + 1, approvedBy: String(adminName || adminId || "Admin"), approvedAt: new Date() } },
+      { new: true }
+    );
+    if (!claimed) return { error: "already_processed" };
+    try {
+      await getUser(claimed.userId);
+      var creditedUser = await User.findOneAndUpdate({ userId: claimed.userId }, { $inc: { balance: appliedReward } }, { new: true });
+      if (!creditedUser) throw new Error("Task submitter was not found");
+    } catch (error) {
+      await TaskSubmission.updateOne({ submissionId: String(submissionId), status: "Approved" }, { $set: { status: "Pending", reward: sub.reward, approvedCount: 0, approvedBy: "", approvedAt: null } }).catch(() => { });
+      throw error;
+    }
+    await logBalanceHistory(claimed.userId, "Task Approved (" + claimed.taskTitle + ")", appliedReward).catch(function(error) { console.error("Task balance history failed:", error && error.message || error); });
+    await Task.updateOne({ taskId: claimed.taskId }, { $addToSet: { completedUsers: claimed.userId } }).catch(function(error) { console.error("Task completion counter update failed:", error && error.message || error); });
+    await logAdminAction(adminId, adminName || "Admin", "Task Approved", claimed.taskTitle, appliedReward, claimed.userId).catch(function(error) { console.error("Task admin log failed:", error && error.message || error); });
+    await bot.api.sendMessage(claimed.userId, "<b>Task Approved!</b>\n\nTask: " + escapeHtml(claimed.taskTitle) + "\nApproved completion: " + (approvedBefore + 1) + "\nReward: " + RUPEE + appliedReward.toFixed(2), { parse_mode: "HTML" }).catch(() => { });
+    return { submission: claimed, reward: appliedReward, approvedCount: approvedBefore + 1 };
+  } finally {
+    taskApprovalLocks.delete(lockKey);
+  }
+}
+
+bot.callbackQuery(/^task_app_nophoto_(.+)$/, async (ctx) => {
   if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
-  var subId = ctx.callbackQuery.data.replace("task_app_", "");
-  var sub = await TaskSubmission.findOne({ submissionId: subId });
-  if (!sub || sub.status !== "Pending") return ctx.answerCallbackQuery({ text: "Processed!", show_alert: true }).catch(() => { });
-  sub.status = "Approved";
-  await sub.save();
-  var user = await getUser(sub.userId);
-  user.balance += sub.reward;
-  await user.save();
-  await logBalanceHistory(sub.userId, "Task Approved (" + sub.taskTitle + ")", sub.reward);
-  await Task.updateOne({ taskId: sub.taskId }, { $addToSet: { completedUsers: sub.userId } });
-  await logAdminAction(ctx.from.id, ctx.from.first_name || "Admin", "Task Approved", sub.taskTitle, sub.reward, sub.userId);
-  await ctx.answerCallbackQuery({ text: "Approved!" }).catch(() => { });
+  var subId = ctx.match[1];
+  try {
+    var result = await approveTaskSubmission(subId, ctx.from.id, ctx.from.first_name || "Admin");
+    if (result.error) return ctx.answerCallbackQuery({ text: result.error === "busy" ? "Approval is processing; try again shortly." : "Already processed!", show_alert: true }).catch(() => { });
+    await ctx.answerCallbackQuery({ text: "Approved without screenshot. Reward credited." }).catch(() => { });
+    var msg = ctx.callbackQuery.message;
+    var finalText = (msg.caption || msg.text || "") + "\n\n✅ APPROVED WITHOUT SCREENSHOT — " + RUPEE + result.reward.toFixed(2);
+    if (msg.photo) await ctx.editMessageCaption({ caption: finalText, parse_mode: "HTML", reply_markup: { inline_keyboard: [] } }).catch(() => { });
+    else await ctx.editMessageText(finalText, { parse_mode: "HTML", reply_markup: { inline_keyboard: [] } }).catch(() => { });
+  } catch (error) {
+    console.error("Task approval without screenshot failed:", error && error.message || error);
+    await ctx.answerCallbackQuery({ text: "Approval failed. Please try again.", show_alert: true }).catch(() => { });
+  }
+});
+
+bot.callbackQuery(/^task_appbatch_(.+)$/, async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  var source = await TaskSubmission.findOne({ submissionId: ctx.match[1] }).lean();
+  if (!source || !source.batchId) return ctx.answerCallbackQuery({ text: "Submission batch not found", show_alert: true }).catch(() => { });
+  var pendingSubs = await TaskSubmission.find({ batchId: source.batchId, status: "Pending" }).sort({ createdAt: 1 }).limit(50).select("submissionId").lean();
+  if (!pendingSubs.length) return ctx.answerCallbackQuery({ text: "No pending IDs in this submission", show_alert: true }).catch(() => { });
+  var approved = 0, paid = 0;
+  for (var pendingSub of pendingSubs) {
+    try {
+      var result = await approveTaskSubmission(pendingSub.submissionId, ctx.from.id, ctx.from.first_name || "Admin");
+      if (!result.error) { approved += 1; paid += result.reward; }
+    } catch (error) { console.error("Task ID batch approval failed:", error && error.message || error); }
+  }
+  var remaining = await TaskSubmission.countDocuments({ batchId: source.batchId, status: "Pending" });
+  await ctx.answerCallbackQuery({ text: approved ? "Approved " + approved + " IDs · " + RUPEE + paid.toFixed(2) + " credited" : "Nothing was approved", show_alert: true }).catch(() => { });
   var msg = ctx.callbackQuery.message;
-  if (msg.photo) await ctx.editMessageCaption({ caption: (msg.caption || "") + "\n\nAPPROVED" }).catch(() => { });
-  else await ctx.editMessageText((msg.text || "") + "\n\nAPPROVED").catch(() => { });
-  try { await ctx.api.sendMessage(sub.userId, "<b>Task Approved!</b>\n\nTask: " + sub.taskTitle + "\nReward: " + RUPEE + sub.reward, { parse_mode: "HTML" }).catch(() => { }); } catch (e) { }
+  var finalText = (msg.caption || msg.text || "") + "\n\n✅ Approved " + approved + " ID(s) in this submission batch. Total: " + RUPEE + paid.toFixed(2) + (remaining ? "\n" + remaining + " still pending; run the batch again." : "");
+  var nextMarkup = remaining ? msg.reply_markup : { inline_keyboard: [] };
+  if (msg.photo) await ctx.editMessageCaption({ caption: finalText, parse_mode: "HTML", reply_markup: nextMarkup }).catch(() => { });
+  else await ctx.editMessageText(finalText, { parse_mode: "HTML", reply_markup: nextMarkup }).catch(() => { });
+});
+
+bot.callbackQuery(/^task_appall_(.+)$/, async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  var source = await TaskSubmission.findOne({ submissionId: ctx.match[1] }).lean();
+  if (!source) return ctx.answerCallbackQuery({ text: "Submission not found", show_alert: true }).catch(() => { });
+  var pendingSubs = await TaskSubmission.find({ taskId: source.taskId, userId: source.userId, status: "Pending" }).sort({ createdAt: 1 }).limit(50).select("submissionId").lean();
+  if (!pendingSubs.length) return ctx.answerCallbackQuery({ text: "No pending submissions for this user/task", show_alert: true }).catch(() => { });
+  var approved = 0, paid = 0;
+  for (var pendingSub of pendingSubs) {
+    try {
+      var result = await approveTaskSubmission(pendingSub.submissionId, ctx.from.id, ctx.from.first_name || "Admin");
+      if (!result.error) { approved += 1; paid += result.reward; }
+    } catch (error) { console.error("Bulk task approval failed:", error && error.message || error); }
+  }
+  var remaining = await TaskSubmission.countDocuments({ taskId: source.taskId, userId: source.userId, status: "Pending" });
+  await ctx.answerCallbackQuery({ text: approved ? "Approved " + approved + " submission(s) · " + RUPEE + paid.toFixed(2) + " credited" : "Nothing was approved", show_alert: true }).catch(() => { });
+  var msg = ctx.callbackQuery.message;
+  var finalText = (msg.caption || msg.text || "") + "\n\n✅ Bulk approved " + approved + " pending submission(s) for this user/task. Total: " + RUPEE + paid.toFixed(2) + (remaining ? "\n" + remaining + " still pending; run the batch again." : "");
+  var nextMarkup = remaining ? msg.reply_markup : { inline_keyboard: [] };
+  if (msg.photo) await ctx.editMessageCaption({ caption: finalText, parse_mode: "HTML", reply_markup: nextMarkup }).catch(() => { });
+  else await ctx.editMessageText(finalText, { parse_mode: "HTML", reply_markup: nextMarkup }).catch(() => { });
+});
+
+bot.callbackQuery(/^task_app_([A-Za-z0-9-]+)$/, async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  var subId = ctx.match[1];
+  try {
+    var result = await approveTaskSubmission(subId, ctx.from.id, ctx.from.first_name || "Admin");
+    if (result.error) return ctx.answerCallbackQuery({ text: result.error === "busy" ? "Approval is processing; try again shortly." : "Already processed!", show_alert: true }).catch(() => { });
+    await ctx.answerCallbackQuery({ text: "Approved · " + RUPEE + result.reward.toFixed(2) }).catch(() => { });
+    var msg = ctx.callbackQuery.message;
+    var finalText = (msg.caption || msg.text || "") + "\n\n✅ APPROVED — " + RUPEE + result.reward.toFixed(2);
+    if (msg.photo) await ctx.editMessageCaption({ caption: finalText, parse_mode: "HTML", reply_markup: { inline_keyboard: [] } }).catch(() => { });
+    else await ctx.editMessageText(finalText, { parse_mode: "HTML", reply_markup: { inline_keyboard: [] } }).catch(() => { });
+  } catch (error) {
+    console.error("Task approval failed:", error && error.message || error);
+    await ctx.answerCallbackQuery({ text: "Approval failed. Please try again.", show_alert: true }).catch(() => { });
+  }
 });
 
 bot.callbackQuery(/^task_rej_/, async (ctx) => {
@@ -8521,6 +8758,8 @@ app.get("/miniapp/api/config", async (req, res) => {
   try {
     var cfgMin = Number(await getConfig("min_withdraw", 0)) || 0;
     var cfgMax = Number(await getConfig("max_withdraw", 0)) || 0;
+    var configuredTaskButton = String(await getConfig("btn_task", "Task") || "Task").trim();
+    if (configuredTaskButton.toUpperCase() === "TASK") configuredTaskButton = "Task";
     var config = {
       appLogo: await getConfig("app_logo", "Task Earn Bot"),
       appName: await getConfig("app_logo", "Task Earn Bot"),
@@ -8534,7 +8773,7 @@ app.get("/miniapp/api/config", async (req, res) => {
       withdrawMethods: [],
       botFund: null,
       btn_home: await getConfig("btn_home", "HOME"),
-      btn_task: await getConfig("btn_task", "TASK"),
+      btn_task: configuredTaskButton,
       btn_pay: await getConfig("btn_pay", "PAY"),
       btn_profile: await getConfig("btn_profile", "PROFILE")
     };
@@ -8816,13 +9055,12 @@ async function checkMiniAppTaskSubmission(taskId, uid) {
   var task = await Task.findOne({ taskId: taskId }).lean();
   if (!task || task.isActive === false || task.isComplete !== true) return { error: "Task not found" };
   if (task.expiresAt && new Date(task.expiresAt) <= new Date()) return { error: "Task expired" };
-  if (task.completedUsers && task.completedUsers.indexOf(uid) >= 0) return { error: "Task already completed" };
-  var existing = await TaskSubmission.findOne({ taskId: taskId, userId: uid, status: "Pending" }).lean();
-  if (existing) return { error: "Submission already pending approval" };
   return { task: task };
 }
 
 app.post("/miniapp/api/submit-task", async (req, res) => {
+  var submissionId = "";
+  var alertSent = false;
   try {
     var body = req.body || {};
     var uid = parseMiniAppUserId(body.userId);
@@ -8839,10 +9077,13 @@ app.post("/miniapp/api/submit-task", async (req, res) => {
     if (buffer.length > 8 * 1024 * 1024) return res.json({ success: false, error: "Screenshot too large" });
     var user = await User.findOne({ userId: uid }).lean();
     var userName = (user && user.firstName) || "User";
-    var submissionId = Math.floor(100000 + Math.random() * 900000).toString() + Date.now().toString().slice(-4);
+    submissionId = Math.floor(100000 + Math.random() * 900000).toString() + Date.now().toString().slice(-4);
+    var photoProofKey = "photo:" + crypto.createHash("sha256").update(buffer).digest("hex");
+    var createdSubmission = await createTaskSubmissionRecord({ submissionId: submissionId, userId: uid, userName: userName, taskId: task.taskId, taskTitle: task.title, reward: task.reward, photoFileId: "MINIAPP_PENDING:" + submissionId, status: "Pending" }, task, photoProofKey);
+    if (!createdSubmission) return res.json({ success: false, error: "This screenshot was already submitted for this task." });
     var target = await getMiniAppTaskAlertTarget(task);
     var caption = "<b>NEW TASK SUBMISSION</b> (Mini App)\n\nUser: " + escapeHtml(userName) + " (" + uid + ")\nTask: " + escapeHtml(task.title) + "\nReward: " + RUPEE + task.reward + "\nSubmission: " + submissionId;
-    var kb = { inline_keyboard: [[{ text: "Approve ✅", callback_data: "task_app_" + submissionId, style: "success" }, { text: "Reject ❌", callback_data: "task_rej_" + submissionId, style: "danger" }]] };
+    var kb = taskReviewKeyboard(submissionId, true);
     var sent = null;
     try { sent = await bot.api.sendPhoto(target, new InputFile(buffer, "task-screenshot.jpg"), { caption: caption, parse_mode: "HTML", reply_markup: kb }); } catch (e) { }
     if (!sent) {
@@ -8851,11 +9092,18 @@ app.post("/miniapp/api/submit-task", async (req, res) => {
         try { sent = await bot.api.sendPhoto(ownerId, new InputFile(buffer, "task-screenshot.jpg"), { caption: caption, parse_mode: "HTML", reply_markup: kb }); } catch (e) { }
       }
     }
-    if (!sent || !sent.photo || !sent.photo.length) return res.json({ success: false, error: "Failed to submit screenshot. Please try again from the bot." });
+    alertSent = !!(sent && sent.photo && sent.photo.length);
+    if (!alertSent) {
+      await TaskSubmission.deleteOne({ submissionId: submissionId, status: "Pending" }).catch(() => { });
+      return res.json({ success: false, error: "Failed to submit screenshot. Please try again from the bot." });
+    }
     var photoFileId = sent.photo[sent.photo.length - 1].file_id;
-    await TaskSubmission.create({ submissionId: submissionId, userId: uid, userName: userName, taskId: task.taskId, taskTitle: task.title, reward: task.reward, photoFileId: photoFileId, status: "Pending" });
+    await TaskSubmission.updateOne({ submissionId: submissionId, status: "Pending" }, { $set: { photoFileId: photoFileId } });
     res.json({ success: true, submissionId: submissionId, message: "Submitted!" });
-  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+  } catch (e) {
+    if (submissionId && !alertSent) await TaskSubmission.deleteOne({ submissionId: submissionId, status: "Pending" }).catch(() => { });
+    res.status(500).json({ success: false, error: e.message });
+  }
 });
 
 app.post("/miniapp/api/submit-refer", async (req, res) => {
@@ -8873,13 +9121,20 @@ app.post("/miniapp/api/submit-refer", async (req, res) => {
     var task = check.task;
     var user = await User.findOne({ userId: uid }).lean();
     var userName = (user && user.firstName) || "User";
-    var submissionId = Math.floor(100000 + Math.random() * 900000).toString() + Date.now().toString().slice(-4);
-    await TaskSubmission.create({ submissionId: submissionId, userId: uid, userName: userName, taskId: task.taskId, taskTitle: task.title, reward: task.reward, photoFileId: "REFER:" + referValue, status: "Pending" });
+    var result = await createTaskReferralSubmissions(task, uid, userName, referValue);
+    if (result.error === "too_many") return res.json({ success: false, error: "Submit at most 20 IDs in one message" });
+    if (result.error === "multiple_ids_only") return res.json({ success: false, error: "For multiple IDs, send only numeric IDs, one per line" });
+    if (result.error === "duplicate_in_batch") return res.json({ success: false, error: "The same ID appears more than once in your message" });
+    if (result.error || !result.records.length) return res.json({ success: false, error: "This ID or referral was already submitted for this task" });
     var target = await getMiniAppTaskAlertTarget(task);
-    var msgText = "<b>NEW REFER SUBMISSION</b> (Mini App)\n\nUser: " + escapeHtml(userName) + " (" + uid + ")\nTask: " + escapeHtml(task.title) + "\nReward: " + RUPEE + task.reward + "\nRefer: <code>" + escapeHtml(referValue) + "</code>";
-    var kb = { inline_keyboard: [[{ text: "Approve ✅", callback_data: "task_app_" + submissionId, style: "success" }, { text: "Reject ❌", callback_data: "task_rej_" + submissionId, style: "danger" }]] };
-    try { await bot.api.sendMessage(target, msgText, { parse_mode: "HTML", reply_markup: kb }).catch(() => { }); } catch (e) { }
-    res.json({ success: true, submissionId: submissionId, message: "Refer submitted!" });
+    for (var itemIndex = 0; itemIndex < result.records.length; itemIndex++) {
+      var record = result.records[itemIndex];
+      var value = record.photoFileId.replace(/^REFER:\s*/, "");
+      var itemSuffix = result.batchId ? "\nItem " + (itemIndex + 1) + " of " + result.records.length + " · Batch <code>" + escapeHtml(result.batchId) + "</code>" : "";
+      var msgText = "<b>New refer submission</b> (Mini App)" + itemSuffix + "\n\nUser: " + escapeHtml(userName) + " (" + uid + ")\nTask: " + escapeHtml(task.title) + "\nReward: " + taskRewardDisplay(task) + "\nRefer: <code>" + escapeHtml(value) + "</code>";
+      try { await bot.api.sendMessage(target, msgText, { parse_mode: "HTML", reply_markup: taskReviewKeyboard(record.submissionId, false, result.batchId) }).catch(() => { }); } catch (e) { }
+    }
+    res.json({ success: true, submissionId: result.batchId || result.records[0].submissionId, submissionIds: result.records.map(function(record) { return record.submissionId; }), items: result.records.length, duplicates: result.duplicates, message: "Refer submitted!" });
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
 
@@ -9140,18 +9395,42 @@ app.post("/miniapp/api/admin/approve-sub/:id", async (req, res) => {
   try {
     var adminId = await requireMiniAppAdmin(req, res);
     if (!adminId) return;
-    var sub = await TaskSubmission.findOne({ submissionId: req.params.id });
-    if (!sub || sub.status !== "Pending") return res.json({ success: false, error: "Already processed" });
-    sub.status = "Approved";
-    await sub.save();
-    var user = await getUser(sub.userId);
-    user.balance = (user.balance || 0) + sub.reward;
-    await user.save();
-    await logBalanceHistory(sub.userId, "Task Approved (" + sub.taskTitle + ")", sub.reward);
-    await Task.updateOne({ taskId: sub.taskId }, { $addToSet: { completedUsers: sub.userId } });
-    await logAdminAction(adminId, "MiniApp Admin", "Task Approved", sub.taskTitle, sub.reward, sub.userId);
-    try { await bot.api.sendMessage(sub.userId, "<b>Task Approved!</b>\n\nTask: " + escapeHtml(sub.taskTitle) + "\nReward: " + RUPEE + sub.reward, { parse_mode: "HTML" }).catch(() => { }); } catch (e) { }
-    res.json({ success: true, newBalance: user.balance });
+    var result = await approveTaskSubmission(req.params.id, adminId, "MiniApp Admin");
+    if (result.error) return res.json({ success: false, error: result.error === "busy" ? "Approval is processing; try again." : "Already processed" });
+    var user = await User.findOne({ userId: result.submission.userId }).lean();
+    res.json({ success: true, reward: result.reward, approvedCount: result.approvedCount, newBalance: user ? user.balance : null });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/admin/approve-submission-batch/:id", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var source = await TaskSubmission.findOne({ submissionId: req.params.id }).lean();
+    if (!source || !source.batchId) return res.json({ success: false, error: "Submission batch not found" });
+    var pending = await TaskSubmission.find({ batchId: source.batchId, status: "Pending" }).sort({ createdAt: 1 }).limit(50).select("submissionId").lean();
+    var approved = 0, totalReward = 0;
+    for (var item of pending) {
+      var result = await approveTaskSubmission(item.submissionId, adminId, "MiniApp Admin");
+      if (!result.error) { approved += 1; totalReward += result.reward; }
+    }
+    res.json({ success: approved > 0, approved: approved, totalReward: totalReward, error: approved ? "" : "No pending IDs were approved" });
+  } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.post("/miniapp/api/admin/approve-user-task/:id", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var source = await TaskSubmission.findOne({ submissionId: req.params.id }).lean();
+    if (!source) return res.json({ success: false, error: "Submission not found" });
+    var pending = await TaskSubmission.find({ taskId: source.taskId, userId: source.userId, status: "Pending" }).sort({ createdAt: 1 }).limit(50).select("submissionId").lean();
+    var approved = 0, totalReward = 0;
+    for (var item of pending) {
+      var result = await approveTaskSubmission(item.submissionId, adminId, "MiniApp Admin");
+      if (!result.error) { approved += 1; totalReward += result.reward; }
+    }
+    res.json({ success: approved > 0, approved: approved, totalReward: totalReward, error: approved ? "" : "No pending submissions were approved" });
   } catch (e) { res.json({ success: false, error: e.message }); }
 });
 
@@ -9375,8 +9654,14 @@ app.post("/miniapp/api/admin/task/create", async (req, res) => {
     var title = String(body.title || "").trim();
     var reward = parseFloat(body.reward);
     var link = String(body.link || "").trim();
+    var bulkThreshold = Number(body.bulkThreshold || 0);
+    var bulkReward = Number(body.bulkReward || 0);
+    var taskType = (body.taskType === "refer" || body.type === "refer") ? "refer" : "photo";
     if (!title) return res.json({ success: false, error: "Enter task title" });
-    if (isNaN(reward) || reward <= 0) return res.json({ success: false, error: "Enter valid reward" });
+    if (!Number.isFinite(reward) || reward <= 0) return res.json({ success: false, error: "Enter valid reward" });
+    if (!Number.isInteger(bulkThreshold) || bulkThreshold < 0) return res.json({ success: false, error: "Bulk threshold must be a whole number" });
+    if (!Number.isFinite(bulkReward) || bulkReward < 0) return res.json({ success: false, error: "Enter a valid bulk reward" });
+    if ((bulkThreshold > 0 || bulkReward > 0) && (taskType !== "photo" || bulkThreshold < 1 || !Number.isFinite(bulkReward) || bulkReward <= reward)) return res.json({ success: false, error: "Bulk Rate requires a screenshot task, a completion threshold, and a reward higher than the normal reward" });
     var taskId = "";
     for (var tries = 0; tries < 5; tries++) {
       var candidate = "TASK" + Date.now().toString(36).toUpperCase() + Math.floor(Math.random() * 1000);
@@ -9385,13 +9670,13 @@ app.post("/miniapp/api/admin/task/create", async (req, res) => {
     }
     if (!taskId) return res.json({ success: false, error: "Could not generate task id" });
     var task = await Task.create({
-      taskId: taskId, title: title, reward: reward, link: link,
+      taskId: taskId, title: title, reward: reward, bulkThreshold: taskType === "photo" ? bulkThreshold : 0, bulkReward: taskType === "photo" ? bulkReward : 0, link: link,
       description: String(body.description || ""),
-      taskType: (body.taskType === "refer" || body.type === "refer") ? "refer" : "photo",
+      taskType: taskType,
       isActive: true, isComplete: true, completedUsers: [], createdAt: new Date()
     });
     await logAdminAction(adminId, "MiniApp Admin", "Task Created", title, reward, null);
-    res.json({ success: true, task: { taskId: task.taskId, title: task.title, reward: task.reward, link: task.link, taskType: task.taskType } });
+    res.json({ success: true, task: { taskId: task.taskId, title: task.title, reward: task.reward, bulkThreshold: task.bulkThreshold, bulkReward: task.bulkReward, link: task.link, taskType: task.taskType } });
   } catch (e) { res.json({ success: false, error: e.message }); }
 });
 
