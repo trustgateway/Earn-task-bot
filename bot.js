@@ -1025,7 +1025,7 @@ const newUserLogSchema = new mongoose.Schema({
 const NewUserLog = mongoose.models.NewUserLog || mongoose.model("NewUserLog", newUserLogSchema);
 
 const DEFAULT_KEYBOARD_LAYOUT = [
-  { name: "📋 Task", key: "btn_tasks", row: 0, hidden: false, style: "" },
+  { name: "📋 Bot Task", key: "btn_tasks", row: 0, hidden: false, style: "" },
   { name: `💸 ${toSmallCaps("My Balance")}`, key: "btn_balance", row: 0, hidden: false, style: "" },
   { name: `🎁 ${toSmallCaps("Gift Code")}`, key: "btn_gift", row: 1, hidden: false, style: "" },
   { name: `⚡ ${toSmallCaps("Quick Pay")}`, key: "btn_quickpay", row: 1, hidden: false, style: "" },
@@ -1258,7 +1258,10 @@ async function buildKeyboardFromLayout(userId) {
     if (rowButtons.length > 0) {
       var row = rowButtons.map(function(btn) {
         var label = btn.name;
-        if (btn.key === "btn_tasks" && (label === "TASK" || label === "📋 " + toSmallCaps("Bot Task"))) label = "📋 Task";
+        if (btn.key === "btn_tasks") {
+          var standardTaskLabels = ["Task", "TASK", "📋 Task", "📋 TASK", "Bot Task", "📋 Bot Task", toSmallCaps("Task"), toSmallCaps("Bot Task"), "📋 " + toSmallCaps("Bot Task")];
+          if (standardTaskLabels.indexOf(String(label || "").trim()) >= 0) label = "📋 Bot Task";
+        }
         var b = { text: label };
         if (btn.style && ["primary", "success", "danger"].indexOf(btn.style) >= 0) b.style = btn.style;
         return b;
