@@ -9,6 +9,7 @@ const dns = require("dns").promises;
 const net = require("net");
 const { TelegramClient } = require("teleproto");
 const { StringSession } = require("teleproto/sessions");
+const { registerConnectMoreId } = require("./connect-more-id");
 
 const RUPEE = String.fromCharCode(8377);
 const configCache = { data: {}, loaded: false, lastLoad: 0 };
@@ -710,6 +711,7 @@ const taskSubmissionSchema = new mongoose.Schema({
   userId: { type: Number, required: true },
   userName: { type: String, default: "" },
   username: { type: String, default: "" },
+  verifiedTelegramUserId: { type: Number, default: null },
   taskId: { type: String, required: true },
   taskTitle: { type: String, required: true },
   reward: { type: Number, required: true },
@@ -2921,7 +2923,9 @@ async function renderTaskDetails(ctx, taskId) {
       TaskSubmission.countDocuments({ taskId: task.taskId, status: "Pending" })
     ]);
     bodyText += "\nTarget Bot: @" + escapeHtml(task.targetBot || "Not Set") + "\nKeywords: " + escapeHtml(formatTaskKeywords(task.keywords));
-    bodyText += "\n\n📊 <b>SUBMISSION STATS</b>\nTotal: " + stats[0] + " · Approved: " + stats[1] + " · Rejected: " + stats[2] + " · Pending: " + stats[3] + "\nTotal paid: " + RUPEE + (stats[1] * (Number(task.reward) || 0)).toFixed(2);
+    var verifiedTelegramIds = await TaskSubmission.distinct("verifiedTelegramUserId", { taskId: task.taskId, status: "Approved", verifiedTelegramUserId: { $ne: null } });
+    var verifiedIdsText = verifiedTelegramIds.length ? "\nVerified Telegram IDs: " + verifiedTelegramIds.slice(0, 25).map(function(id) { return "<code>" + escapeHtml(id) + "</code>"; }).join(", ") + (verifiedTelegramIds.length > 25 ? " … (" + verifiedTelegramIds.length + " total)" : "") : "";
+    bodyText += "\n\n📊 <b>SUBMISSION STATS</b>\nTotal: " + stats[0] + " · Approved: " + stats[1] + " · Rejected: " + stats[2] + " · Pending: " + stats[3] + verifiedIdsText + "\nTotal paid: " + RUPEE + (stats[1] * (Number(task.reward) || 0)).toFixed(2);
   } else {
     bodyText += "\nTask Type: " + escapeHtml(task.taskType || "photo") + "\nAlert Channel: " + escapeHtml(task.alertChannel || "Not Set");
     if (task.expiresAt) bodyText += "\nExpires: " + formatDateTime(task.expiresAt);
@@ -6247,6 +6251,26 @@ async function submitTaskReferValue(ctx, taskId, referValue) {
   }
 }
 
+async function renderTaskList(ctx) {
+  var tasks = await Task.find({ isActive: { $ne: false }, isComplete: true }).sort({ createdAt: -1 }).lean();
+  var taskButtons = [];
+  (tasks || []).forEach(function(task) {
+    taskButtons.push([{ text: task.title + " (" + taskRewardDisplay(task) + ")", callback_data: "do_task_" + task.taskId, style: "primary" }]);
+  });
+  taskButtons.push([{ text: "🔗 Connect More ID", callback_data: "cmi:open", style: "primary" }]);
+  taskButtons.push([{ text: "Back", callback_data: "back_to_balance", style: "primary" }]);
+  var text = tasks && tasks.length ? "<b>Available Tasks</b>" : "<b>Available Tasks</b>\n\nNo tasks available.";
+  if (ctx.callbackQuery) return ctx.editMessageText(text, { reply_markup: { inline_keyboard: taskButtons }, parse_mode: "HTML" }).catch(() => { });
+  return ctx.reply(text, { reply_markup: { inline_keyboard: taskButtons }, parse_mode: "HTML" }).catch(() => { });
+}
+
+const connectMoreId = registerConnectMoreId(bot, {
+  User: User,
+  userState: userState,
+  isAdmin: isAdmin,
+  onBack: renderTaskList
+});
+
 // These shortcuts run before the general text router; Gift Code still supports code redemption.
 bot.hears(["Gift Code", "🎁 Gift Code"], async (ctx) => {
   await sendGiftBonusMenu(ctx, false);
@@ -6266,6 +6290,7 @@ bot.on("message:text", async (ctx, next) => {
       await ctx.reply("Cancelled", { reply_markup: await buildKeyboardFromLayout(userId), parse_mode: "HTML" }).catch(() => { });
       return;
     }
+    if (state === "CMI_AWAIT_TARGET") return connectMoreId.handleConnectMoreText(ctx, text);
     if (state && (state.indexOf("TASK_SUBMIT_") === 0 || state.indexOf("TASK_REFER_") === 0) && text.charAt(0) !== "/" && text.toLowerCase() !== "back" && text !== "⬅️ Back") {
       var referralTaskId = state.indexOf("TASK_SUBMIT_") === 0 ? state.slice("TASK_SUBMIT_".length) : state.slice("TASK_REFER_".length);
       return submitTaskReferValue(ctx, referralTaskId, text);
@@ -6580,13 +6605,8 @@ bot.on("message:text", async (ctx, next) => {
       try { await sendBalancePage(ctx, false, true); } catch (err) { return ctx.reply("❌ Error: " + err.message).catch(() => { }); }
       return;
     } else if (matchedKey === "btn_tasks") {
-      try {
-        var tasks = await Task.find({ isActive: { $ne: false }, isComplete: true }).sort({ createdAt: -1 }).lean();
-        if (!tasks || tasks.length === 0) return ctx.reply("No tasks available.", { parse_mode: "HTML" }).catch(() => { });
-        var taskButtons = [];
-        tasks.forEach(function(t) { taskButtons.push([{ text: t.title + " (" + RUPEE + t.reward + ")", callback_data: "do_task_" + t.taskId, style: "primary" }]); });
-        return ctx.reply("<b>Available Tasks</b>", { reply_markup: { inline_keyboard: taskButtons }, parse_mode: "HTML" }).catch(() => { });
-      } catch (e) { return ctx.reply("❌ Error loading tasks.", { parse_mode: "HTML" }).catch(() => { }); }
+      try { return await renderTaskList(ctx); }
+      catch (e) { return ctx.reply("❌ Error loading tasks.", { parse_mode: "HTML" }).catch(() => { }); }
     } else if (matchedKey === "btn_gift") {
       return sendGiftBonusMenu(ctx, false);
     } else if (matchedKey === "btn_quickpay") {
@@ -7557,21 +7577,33 @@ bot.callbackQuery(/^do_task_/, async (ctx) => {
 
 var autoReferVerifyLocks = new Set();
 
-bot.callbackQuery(/^task_verify_/, async (ctx) => {
-  var userId = Number(ctx.from.id);
-  var taskId = ctx.callbackQuery.data.replace("task_verify_", "");
-  var lockKey = taskId + ":" + userId;
+async function showAutoReferAccountPicker(ctx, taskId, mainId, linkedIds) {
+  var keyboard = new InlineKeyboard();
+  keyboard.text("💫 Verify with Main ID " + mainId, "cmi:verify:" + taskId + ":" + mainId).row();
+  linkedIds.forEach(function(link) {
+    var label = link.firstName ? String(link.firstName).slice(0, 24) + " · " : "";
+    keyboard.text("🔗 " + label + link.linkedId, "cmi:verify:" + taskId + ":" + link.linkedId).row();
+  });
+  keyboard.text("Back", "do_task_" + taskId);
+  await ctx.answerCallbackQuery().catch(() => { });
+  return ctx.editMessageText("<b>Choose Telegram ID to verify</b>\n\nEach ID is checked separately by this task's Auto Refer verification service. A successful reward is credited to Main ID <code>" + mainId + "</code>.", { parse_mode: "HTML", reply_markup: keyboard }).catch(() => { });
+}
+
+async function verifyAutoReferTask(ctx, taskId, telegramUserId, mainId, telegramUsername) {
+  var verifyId = Number(telegramUserId);
+  var walletId = Number(mainId);
+  var lockKey = taskId + ":" + verifyId;
   if (autoReferVerifyLocks.has(lockKey)) return ctx.answerCallbackQuery({ text: "Verification is already running." }).catch(() => { });
   autoReferVerifyLocks.add(lockKey);
   try {
     var task = await Task.findOne({ taskId: taskId, isComplete: true }).lean();
     if (!task || task.verifyMode !== "auto_refer") return ctx.answerCallbackQuery({ text: "Auto Refer task not found.", show_alert: true }).catch(() => { });
     if (task.isActive === false) return ctx.answerCallbackQuery({ text: "This task is not active.", show_alert: true }).catch(() => { });
-    if ((task.completedUsers || []).some(function(id) { return Number(id) === userId; })) return ctx.answerCallbackQuery({ text: "You have already completed this task.", show_alert: true }).catch(() => { });
+    if ((task.completedUsers || []).some(function(id) { return Number(id) === verifyId; })) return ctx.answerCallbackQuery({ text: "This Telegram ID has already completed the task.", show_alert: true }).catch(() => { });
     if (task.expiresAt && new Date(task.expiresAt) <= new Date()) return ctx.answerCallbackQuery({ text: "This task has expired.", show_alert: true }).catch(() => { });
     if (!task.verifyApiUrl || !task.verifyApiTokenEncrypted) return ctx.answerCallbackQuery({ text: "This task's verification API is not configured yet. Contact the task admin.", show_alert: true }).catch(() => { });
 
-    await ctx.answerCallbackQuery({ text: "Checking your completion…" }).catch(() => { });
+    await ctx.answerCallbackQuery({ text: "Checking Telegram ID " + verifyId + "…" }).catch(() => { });
     var apiUrl = await assertPublicAutoVerifyApiUrl(task.verifyApiUrl);
     var apiToken = decryptTgSecret(task.verifyApiTokenEncrypted, "task-verify-api:" + task.taskId);
     var apiResponse = await axios.post(apiUrl, {
@@ -7581,51 +7613,95 @@ bot.callbackQuery(/^task_verify_/, async (ctx) => {
       targetBot: task.targetBot,
       keywords: task.keywords || [],
       taskLink: task.link,
-      telegramUserId: String(userId),
-      telegramUsername: ctx.from.username || ""
+      telegramUserId: String(verifyId),
+      telegramUsername: String(telegramUsername || "").replace(/^@/, "")
     }, {
-      headers: { Authorization: "Bearer " + apiToken, "Content-Type": "application/json", Accept: "application/json", "X-Idempotency-Key": crypto.createHash("sha256").update(task.taskId + ":" + userId).digest("hex") },
+      headers: { Authorization: "Bearer " + apiToken, "Content-Type": "application/json", Accept: "application/json", "X-Idempotency-Key": crypto.createHash("sha256").update(task.taskId + ":" + verifyId).digest("hex") },
       timeout: 10000,
       maxRedirects: 0,
       maxContentLength: 64 * 1024,
       maxBodyLength: 16 * 1024
     });
     if (!apiResponse.data || typeof apiResponse.data.verified !== "boolean") throw new Error("Verifier returned an invalid response.");
-    if (apiResponse.data.verified !== true) return ctx.api.sendMessage(userId, "Not verified yet. Finish the task in the target bot, then tap Verify again.", { reply_markup: { inline_keyboard: [[{ text: "✅ Verify", callback_data: "task_verify_" + taskId, style: "success" }], [{ text: "Back to Tasks", callback_data: "back_to_tasks", style: "primary" }]] } }).catch(() => { });
+    if (apiResponse.data.verified !== true) return ctx.api.sendMessage(walletId, "Not verified yet for Telegram ID <code>" + verifyId + "</code>. Finish the task with that account, then try again.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "✅ Retry this ID", callback_data: "cmi:verify:" + taskId + ":" + verifyId, style: "success" }], [{ text: "Back to Tasks", callback_data: "back_to_tasks", style: "primary" }]] } }).catch(() => { });
 
-    var claimed = await Task.updateOne({ taskId: taskId, completedUsers: { $ne: userId }, isActive: { $ne: false } }, { $addToSet: { completedUsers: userId } });
-    if (!claimed.modifiedCount) return ctx.api.sendMessage(userId, "You have already completed this task.", { reply_markup: { inline_keyboard: [[{ text: "Back to Tasks", callback_data: "back_to_tasks", style: "primary" }]] } }).catch(() => { });
+    var claimed = await Task.updateOne({ taskId: taskId, completedUsers: { $ne: verifyId }, isActive: { $ne: false } }, { $addToSet: { completedUsers: verifyId } });
+    if (!claimed.modifiedCount) return ctx.api.sendMessage(walletId, "Telegram ID <code>" + verifyId + "</code> has already completed this task.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back to Tasks", callback_data: "back_to_tasks", style: "primary" }]] } }).catch(() => { });
+    var submissionId = "";
+    var reward = Number(task.reward) || 0;
+    var creditedMain = false;
     try {
-      var user = await getUser(userId);
-      var reward = Number(task.reward) || 0;
-      user.balance = (Number(user.balance) || 0) + reward;
-      await user.save();
-      var submissionId = "AR" + Date.now().toString(36).toUpperCase() + crypto.randomBytes(4).toString("hex").toUpperCase();
-      await createTaskSubmissionRecord({ submissionId: submissionId, userId: userId, userName: user.firstName || "User", username: String(ctx.from.username || user.username || "").replace(/^@/, ""), taskId: task.taskId, taskTitle: task.title, reward: reward, photoFileId: "AUTO_VERIFIED: @" + String(task.targetBot || ""), status: "Approved" }, task).catch(function(error) {
+      await getUser(walletId);
+      var creditedUser = await User.findOneAndUpdate({ userId: walletId }, { $inc: { balance: reward } }, { new: true });
+      if (!creditedUser) throw new Error("Main account was not found");
+      creditedMain = true;
+      var mainUsername = String(creditedUser.username || "").replace(/^@/, "");
+      submissionId = "AR" + Date.now().toString(36).toUpperCase() + crypto.randomBytes(4).toString("hex").toUpperCase();
+      await createTaskSubmissionRecord({
+        submissionId: submissionId,
+        userId: walletId,
+        userName: creditedUser.firstName || "User",
+        username: mainUsername,
+        verifiedTelegramUserId: verifyId,
+        taskId: task.taskId,
+        taskTitle: task.title,
+        reward: reward,
+        photoFileId: "AUTO_VERIFIED: @" + String(task.targetBot || "") + " · Telegram ID " + verifyId,
+        status: "Approved"
+      }, task).catch(function(error) {
         console.error("Auto Refer submission record error:", error && error.message || error);
       });
-      await logBalanceHistory(userId, "Task Auto-Verified (" + task.title + ")", reward).catch(function(error) { console.error("Auto Refer balance log error:", error && error.message || error); });
-      return ctx.api.sendMessage(userId, "✅ <b>Task verified!</b>\n\n" + escapeHtml(task.title) + "\nReward: " + RUPEE + reward.toFixed(2) + " added to your balance.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back to Tasks", callback_data: "back_to_tasks", style: "primary" }]] } }).catch(() => { });
+      await logBalanceHistory(walletId, "Task Auto-Verified (" + task.title + ", ID " + verifyId + ")", reward).catch(function(error) { console.error("Auto Refer balance log error:", error && error.message || error); });
+      return ctx.api.sendMessage(walletId, "✅ <b>Task verified!</b>\n\n" + escapeHtml(task.title) + "\nVerified Telegram ID: <code>" + verifyId + "</code>\nReward: " + RUPEE + reward.toFixed(2) + " credited to Main ID <code>" + walletId + "</code>.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back to Tasks", callback_data: "back_to_tasks", style: "primary" }]] } }).catch(() => { });
     } catch (error) {
-      await Task.updateOne({ taskId: taskId }, { $pull: { completedUsers: userId } }).catch(() => { });
+      if (submissionId) await TaskSubmission.deleteOne({ submissionId: submissionId, status: "Approved" }).catch(() => { });
+      if (creditedMain) await User.updateOne({ userId: walletId }, { $inc: { balance: -reward } }).catch(() => { });
+      await Task.updateOne({ taskId: taskId }, { $pull: { completedUsers: verifyId } }).catch(() => { });
       throw error;
     }
   } catch (error) {
     console.error("Auto Refer verification error:", error && error.message || error);
-    return ctx.api.sendMessage(userId, "We could not reach the verification service. Please try again later.", { reply_markup: { inline_keyboard: [[{ text: "✅ Try Verify Again", callback_data: "task_verify_" + taskId, style: "success" }]] } }).catch(() => { });
+    return ctx.api.sendMessage(walletId, "We could not reach the verification service for Telegram ID <code>" + verifyId + "</code>. Please try again later.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "✅ Try Verify Again", callback_data: "cmi:verify:" + taskId + ":" + verifyId, style: "success" }]] } }).catch(() => { });
   } finally {
     autoReferVerifyLocks.delete(lockKey);
   }
+}
+
+bot.callbackQuery(/^task_verify_(.+)$/, async (ctx) => {
+  var callerId = Number(ctx.from.id);
+  var taskId = ctx.match[1];
+  var task = await Task.findOne({ taskId: taskId, isComplete: true }).lean();
+  if (!task || task.verifyMode !== "auto_refer") return ctx.answerCallbackQuery({ text: "Auto Refer task not found.", show_alert: true }).catch(() => { });
+  if (task.isActive === false) return ctx.answerCallbackQuery({ text: "This task is not active.", show_alert: true }).catch(() => { });
+  if (task.expiresAt && new Date(task.expiresAt) <= new Date()) return ctx.answerCallbackQuery({ text: "This task has expired.", show_alert: true }).catch(() => { });
+  var mainId = await connectMoreId.getMainId(callerId);
+  if (callerId === mainId) {
+    var linkedIds = await connectMoreId.getLinks(mainId);
+    if (linkedIds.length) return showAutoReferAccountPicker(ctx, taskId, mainId, linkedIds);
+  }
+  var telegramUsername = await connectMoreId.getUsername(callerId);
+  return verifyAutoReferTask(ctx, taskId, callerId, mainId, telegramUsername);
+});
+
+bot.callbackQuery(/^cmi:verify:([^:]+):(\d+)$/, async (ctx) => {
+  var taskId = ctx.match[1];
+  var targetId = Number(ctx.match[2]);
+  var callerId = Number(ctx.from.id);
+  var mainId = await connectMoreId.getMainId(callerId);
+  var permitted = targetId === callerId && callerId !== mainId;
+  var username = "";
+  if (targetId === mainId && callerId === mainId) permitted = true;
+  var linked = await connectMoreId.getLinks(mainId);
+  var selectedLink = linked.find(function(item) { return Number(item.linkedId) === targetId; });
+  if (selectedLink) { permitted = callerId === mainId; username = selectedLink.username || ""; }
+  if (!permitted) return ctx.answerCallbackQuery({ text: "This Telegram ID is not linked to your Main account.", show_alert: true }).catch(() => { });
+  if (!username) username = await connectMoreId.getUsername(targetId);
+  return verifyAutoReferTask(ctx, taskId, targetId, mainId, username);
 });
 
 bot.callbackQuery("back_to_tasks", async (ctx) => {
   ctx.answerCallbackQuery().catch(() => { });
-  var tasks = await Task.find({ isActive: { $ne: false }, isComplete: true }).sort({ createdAt: -1 }).lean();
-  if (!tasks || tasks.length === 0) return ctx.editMessageText("<b>Available Tasks</b>\n\nNo tasks available.", { parse_mode: "HTML" }).catch(() => { });
-  var taskButtons = [];
-  tasks.forEach(function(t) { taskButtons.push([{ text: t.title + " (" + taskRewardDisplay(t) + ")", callback_data: "do_task_" + t.taskId, style: "primary" }]); });
-  taskButtons.push([{ text: "Back", callback_data: "back_to_balance", style: "primary" }]);
-  return ctx.editMessageText("<b>Available Tasks</b>", { reply_markup: { inline_keyboard: taskButtons }, parse_mode: "HTML" }).catch(() => { });
+  return renderTaskList(ctx);
 });
 
 bot.callbackQuery("canc_task", async (ctx) => {
@@ -9870,6 +9946,7 @@ process.on("uncaughtException", function(err) { console.error("Uncaught Exceptio
 
 mongoose.connect(MONGO_URI).then(async function() {
   console.log("MongoDB Connected!");
+  await connectMoreId.restorePendingRequests().catch(function(error) { console.error("Connect More request restore failed:", error && error.message || error); });
   try {
     await User.collection.createIndex({ userId: 1 }, { unique: true });
     await User.collection.createIndex({ balance: -1 });
