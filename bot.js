@@ -6258,7 +6258,6 @@ async function renderTaskList(ctx) {
     taskButtons.push([{ text: task.title + " (" + taskRewardDisplay(task) + ")", callback_data: "do_task_" + task.taskId, style: "primary" }]);
   });
   taskButtons.push([{ text: "🔗 Connect More ID", callback_data: "cmi:open", style: "primary" }]);
-  taskButtons.push([{ text: "Back", callback_data: "back_to_balance", style: "primary" }]);
   var text = tasks && tasks.length ? "<b>Available Tasks</b>" : "<b>Available Tasks</b>\n\nNo tasks available.";
   if (ctx.callbackQuery) return ctx.editMessageText(text, { reply_markup: { inline_keyboard: taskButtons }, parse_mode: "HTML" }).catch(() => { });
   return ctx.reply(text, { reply_markup: { inline_keyboard: taskButtons }, parse_mode: "HTML" }).catch(() => { });
@@ -7707,7 +7706,7 @@ bot.callbackQuery("back_to_tasks", async (ctx) => {
 bot.callbackQuery("canc_task", async (ctx) => {
   delete userState[ctx.from.id];
   ctx.answerCallbackQuery({ text: "Cancelled" }).catch(() => { });
-  await ctx.editMessageText("Cancelled", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "back_to_balance", style: "primary" }]] } }).catch(() => { });
+  await ctx.editMessageText("Cancelled", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back to Tasks", callback_data: "back_to_tasks", style: "primary" }]] } }).catch(() => { });
 });
 
 bot.callbackQuery(/^task_submit_(.+)$/, async (ctx) => {
