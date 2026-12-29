@@ -1278,6 +1278,15 @@ async function buildKeyboardFromLayout(userId) {
   return { keyboard: keyboardRows, resize_keyboard: true, is_persistent: false, one_time_keyboard: false };
 }
 
+async function restoreMainKeyboard(ctx, userId) {
+  try {
+    var keyboard = await buildKeyboardFromLayout(userId);
+    await ctx.reply("⌨️ Main menu restored.", { reply_markup: keyboard });
+  } catch (e) {
+    console.error("restoreMainKeyboard:", e.message);
+  }
+}
+
 async function getCurrentKeyboardLayoutForUser(userId) {
   let userPref = await UserPreference.findOne({ userId }).lean();
   if (userPref && userPref.keyboardLayout && userPref.keyboardLayout.length > 0) {
@@ -5682,8 +5691,7 @@ bot.callbackQuery(/^gw_conf_yes_/, async (ctx) => {
       var maskedWallet = halfMaskWallet(wallet);
       var successMsg = buildSuccessMessage(payoutAmount, maskedWallet, txnNumber, processTime, gateway.name);
       await ctx.api.editMessageText(chatId, msgId, successMsg, { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "✅ Check Status", url: receiptUrl, style: "success" }]] } }).catch(() => { });
-      var restoreKb = await buildKeyboardFromLayout(userId);
-      await ctx.reply(" ", { reply_markup: restoreKb }).then(function(m) { return ctx.api.deleteMessage(chatId, m.message_id).catch(() => { }); }).catch(() => { });
+      await restoreMainKeyboard(ctx, userId);
     } else {
       user.balance += amount;
       user.withdrawnTotal = Math.max(0, (user.withdrawnTotal || 0) - amount);
@@ -5773,8 +5781,7 @@ bot.callbackQuery(/^auto_upi_confirm_/, async (ctx) => {
       var receiptUrl = serverUrl + "/receipt/" + withdrawalId;
       var successMsg = buildSuccessMessage(payoutAmount, maskedUPI, txnNumber, processTime, gw.name);
       await ctx.api.editMessageText(chatId, msgId, successMsg, { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "✅ Check Status", url: receiptUrl, style: "success" }]] } }).catch(() => { });
-      var restoreKb = await buildKeyboardFromLayout(userId);
-      await ctx.reply(" ", { reply_markup: restoreKb }).then(function(m) { return ctx.api.deleteMessage(chatId, m.message_id).catch(() => { }); }).catch(() => { });
+      await restoreMainKeyboard(ctx, userId);
     } else {
       user.balance += amount;
       user.withdrawnTotal = Math.max(0, (user.withdrawnTotal || 0) - amount);
@@ -5855,8 +5862,7 @@ bot.callbackQuery(/^auto_bank_confirm_/, async (ctx) => {
       var receiptUrl = serverUrl + "/receipt/" + withdrawalId;
       var successMsg = buildSuccessMessage(payoutAmount, maskedBank, txnNumber, processTime, gw.name);
       await ctx.api.editMessageText(chatId, msgId, successMsg, { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "✅ Check Status", url: receiptUrl, style: "success" }]] } }).catch(() => { });
-      var restoreKb = await buildKeyboardFromLayout(userId);
-      await ctx.reply(" ", { reply_markup: restoreKb }).then(function(m) { return ctx.api.deleteMessage(chatId, m.message_id).catch(() => { }); }).catch(() => { });
+      await restoreMainKeyboard(ctx, userId);
     } else {
       user.balance += amount;
       user.withdrawnTotal = Math.max(0, (user.withdrawnTotal || 0) - amount);
@@ -5946,8 +5952,7 @@ bot.callbackQuery(/^man_conf_yes_/, async (ctx) => {
         await notifyPayoutChannelFailure(withdrawalId, payoutChannel, e);
       }
     }
-    var restoreKb = await buildKeyboardFromLayout(userId);
-    await ctx.reply(" ", { reply_markup: restoreKb }).then(function(m) { return ctx.api.deleteMessage(ctx.chat.id, m.message_id).catch(() => { }); }).catch(() => { });
+    await restoreMainKeyboard(ctx, userId);
   } catch (e) { console.error("man_conf_yes error:", e.message); }
 });
 
@@ -5963,8 +5968,7 @@ bot.callbackQuery("qp_cancel", async (ctx) => {
   if (global.quickPayCache) delete global.quickPayCache[userId];
   await ctx.answerCallbackQuery({ text: "Cancelled!" }).catch(() => { });
   await ctx.editMessageText("Cancelled", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "back_to_balance", style: "primary" }]] } }).catch(() => { });
-  var restoreKb = await buildKeyboardFromLayout(userId);
-  await ctx.reply(" ", { reply_markup: restoreKb }).then(function(m) { return ctx.api.deleteMessage(ctx.chat.id, m.message_id).catch(() => { }); }).catch(() => { });
+  await restoreMainKeyboard(ctx, userId);
 });
 
 bot.callbackQuery("qp_retry", async (ctx) => {
@@ -6028,9 +6032,8 @@ bot.callbackQuery("qp_confirm_multi", async (ctx) => {
     bodyText += "Total Users: " + resultList.length + "\nTotal Sent: " + RUPEE + totalAmount.toFixed(2) + "\n";
     if (skipBalance) bodyText += "Mode: 👑 Admin/Owner (Unlimited)";
     else bodyText += "Your Balance: " + RUPEE + senderBefore.toFixed(2) + " → " + RUPEE + sender.balance.toFixed(2);
-    await ctx.editMessageText("<b>" + toSmallCaps("Payment Successful") + "</b>\n\n<blockquote>" + bodyText + "</blockquote>", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "back_to_balance", style: "primary" }]] } }).catch(() => { });
-    var restoreKb = await buildKeyboardFromLayout(userId);
-    await ctx.reply(" ", { reply_markup: restoreKb }).then(function(m) { return ctx.api.deleteMessage(ctx.chat.id, m.message_id).catch(() => { }); }).catch(() => { });
+    await ctx.editMessageText("<b>" + toSmallCaps("Payment Successful") + "</b>\n\n<blockquote>" + bodyText + "</blockquote>", { parse_mode: "HTML", reply_markup: { inline_keyboard: [] } }).catch(() => { });
+    await restoreMainKeyboard(ctx, userId);
   } catch (e) { console.error("qp_confirm_multi error:", e.message); }
 });
 
