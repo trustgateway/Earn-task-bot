@@ -1,49 +1,25 @@
-# Auto Refer Verify API contract
+# Auto Refer forwarded-message verification
 
-Auto Refer tasks use the configured target service as the source of truth. The bot does **not** infer completion from a user-supplied referral link, from owner-linked Telegram sessions, or from keyword text submitted in chat. When a user taps **Verify**, the user chooses their Main ID or one linked Connect More ID, and this bot makes one authenticated HTTPS request for that selected Telegram ID to the task's configured endpoint. Each Telegram ID is verified and tracked independently; successful rewards for linked IDs are credited to the Main ID wallet.
+Auto Refer tasks use a Telegram group/channel inbox instead of an external verification URL or bearer token. Each task has its own inbox chat ID. The bot reads only forwarded messages received in that task's configured inbox and checks the forwarded source, optional task keywords, and the Telegram IDs in the result.
 
-## Request
+## Task setup
 
-- Method: `POST`
-- Content type: `application/json`
-- URL: task-specific, public HTTPS endpoint configured in Manage Tasks
-- Authentication: `Authorization: Bearer <task token>`; use a 16–512 character bearer token (RFC-style bearer-token characters only). The token is encrypted at rest by this bot and is not returned to the UI
-- Time limit: 10 seconds; redirects are not followed
+1. Create a Telegram group/channel for this task. Use a different group/channel for every Auto Refer task.
+2. Add this bot to that group/channel and make it an administrator so it can receive the forwarded messages.
+3. In Manage Tasks → Auto Refer Verify, set the target bot username, optional keywords, and the numeric verification inbox chat ID (for example, `-1001234567890`).
+4. Have each participant tap **Verify**, choose Main ID or a linked Connect More ID, complete the action with that Telegram account, then forward the original result message from the target bot into this task's inbox.
 
-Example JSON body:
+The bot accepts a proof only when the forwarded source username matches the configured target bot and, when keywords are configured, the message contains at least one configured keyword. The forwarded message must include the Telegram ID selected in the pending verification request. Requests expire after 24 hours.
 
-```json
-{
-  "contractVersion": 1,
-  "taskId": "T1234567890",
-  "title": "Join and refer",
-  "targetBot": "target_bot",
-  "keywords": ["joined", "verified"],
-  "taskLink": "https://t.me/target_bot?start=campaign",
-  "telegramUserId": "123456789",
-  "telegramUsername": "example_user"
-}
-```
+## ID linking and rewards
 
-The bot also sends an `X-Idempotency-Key` header, stable for a given task and selected Telegram ID (including linked IDs). Treat repeat requests for that task/ID pair as the same verification attempt.
+- IDs are resolved through the persistent Connect More ID links in MongoDB; IDs are not held in process-local maps.
+- Each Telegram ID can complete a given task only once. The completion record and pending verification attempt are persisted so a bot restart does not reset the verification state.
+- A successful proof credits the task reward to the linked account's Main ID wallet, records the verified Telegram ID in the task submission history, and logs the balance change.
+- A text message, copied text, or forward from a different source bot is not accepted as proof.
 
-## Response
+## Telegram requirements
 
-Return HTTP `200` with JSON and a boolean `verified` field:
-
-```json
-{ "verified": true }
-```
-
-`verified: true` credits the configured task reward to the Main ID wallet and marks the selected Telegram ID complete. If the selected ID is a linked Connect More ID, the Main ID remains the reward recipient. Return `{ "verified": false }` when that Telegram ID has not completed the required action yet; the user can select that ID and tap Verify again later. Only the exact boolean `true` is accepted. Non-2xx responses, timeouts, malformed JSON, and network errors do not award a reward and are presented as a temporary verification-service failure.
-
-The target service must independently confirm that the submitted Telegram user ID completed the task (for example, against its own bot's referral/join records). It should not trust the username alone or return `verified: true` based only on the request contents. Repeated verification requests should be safe and must not create duplicate referrals or side effects.
-
-## Setup
-
-1. Make the endpoint publicly reachable over HTTPS and ensure it resolves only to public IP addresses.
-2. Configure the endpoint URL and a unique bearer token in the Auto Refer task's edit screen.
-3. Configure the target service to validate that token and implement the request/response contract above.
-4. Run an end-to-end test with a test user before activating the task.
-
-The endpoint URL and token are task-specific. The existing owner-linked MTProto accounts are not used as proof of a task user's activity.
+- The bot must be an administrator in the configured group/channel to receive the inbox updates reliably.
+- Users or an authorized operator need to forward the target bot's original result message to the assigned inbox. A copied/retyped message is not sufficient because its forward-origin metadata is missing.
+- Each chat ID should be assigned to only one Auto Refer task. The task editor rejects an inbox already assigned elsewhere.
