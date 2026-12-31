@@ -3409,7 +3409,7 @@ async function addBalance() {
     haptic('error');
     return;
   }
-  if (isNaN(amt) || amt <= 0) {
+  if (!Number.isFinite(amt) || amt <= 0) {
     showToast('Enter valid amount');
     haptic('error');
     return;
@@ -3444,7 +3444,7 @@ async function removeBalance() {
     haptic('error');
     return;
   }
-  if (isNaN(amt) || amt <= 0) {
+  if (!Number.isFinite(amt) || amt <= 0) {
     showToast('Enter valid amount');
     haptic('error');
     return;

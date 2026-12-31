@@ -87,7 +87,7 @@ async function claimGift() {
     });
     const data = await res.json();
     if (data.success) {
-      msg.textContent = (data.message || 'Gift code claimed!') + ' ₹' + (parseFloat(data.amount) || 0).toFixed(2) + ' added to your balance.' + (Number.isFinite(Number(data.newBalance)) ? ' New balance: ₹' + Number(data.newBalance).toFixed(2) + '.' : '');
+      msg.textContent = data.message || 'Gift code claimed!';
       msg.classList.add('success');
       input.value = '';
       if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');

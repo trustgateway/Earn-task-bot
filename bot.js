@@ -642,7 +642,8 @@ const userSchema = new mongoose.Schema({
   joinedChannels: { type: [String], default: [] },
   withdrawnTotal: { type: Number, default: 0 },
   isBanned: { type: Boolean, default: false },
-  referredBy: { type: Number, default: null },
+  // Older user records stored the display label "Auto Started" here; keep legacy values readable while new referral IDs remain numeric.
+  referredBy: { type: mongoose.Schema.Types.Mixed, default: null },
   createdAt: { type: Date, default: Date.now }
 });
 const User = mongoose.models.User || mongoose.model("User", userSchema);
@@ -6772,7 +6773,7 @@ bot.on("message:text", async (ctx, next) => {
         var giftResult = await claimGiftCode(userId, text, "Bot");
         if (giftResult.error) return ctx.reply("🚫 " + escapeHtml(giftResult.error), { parse_mode: "HTML", reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
         var claimMessage = giftResult.gift.claimMessage || "Code claimed successfully!";
-        return ctx.reply("🎉 " + escapeHtml(claimMessage) + "\nAdded: " + RUPEE + giftResult.amount.toFixed(2) + "\nNew Balance: " + RUPEE + Number(giftResult.user.balance || 0).toFixed(2), { parse_mode: "HTML", reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
+        return ctx.reply(escapeHtml(claimMessage), { parse_mode: "HTML", reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
       }
       return;
     }
@@ -9414,7 +9415,7 @@ app.post("/miniapp/api/gift/redeem", async (req, res) => {
     if (!code) return res.json({ success: false, error: "Enter a gift code" });
     var result = await claimGiftCode(uid, code, "Mini App");
     if (result.error) return res.json({ success: false, error: result.error });
-    res.json({ success: true, amount: result.amount, newBalance: Number(result.user.balance || 0), message: result.gift.claimMessage || "Code claimed successfully!" });
+    res.json({ success: true, message: result.gift.claimMessage || "Code claimed successfully!" });
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
 
@@ -9791,10 +9792,12 @@ app.post("/miniapp/api/admin/add-balance", async (req, res) => {
     var targetId = parseMiniAppUserId(body.userId);
     var amt = parseFloat(body.amount);
     if (!targetId) return res.json({ success: false, error: "Enter valid User ID" });
-    if (isNaN(amt) || amt <= 0) return res.json({ success: false, error: "Enter valid amount" });
-    var user = await getUser(targetId);
-    user.balance = (user.balance || 0) + amt;
-    await user.save();
+    if (!Number.isFinite(amt) || amt <= 0) return res.json({ success: false, error: "Enter valid amount" });
+    var user = await User.findOneAndUpdate(
+      { userId: targetId },
+      { $inc: { balance: amt }, $setOnInsert: { walletId: String(targetId) } },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    );
     await logBalanceHistory(targetId, "Admin Added Balance (MiniApp)", amt);
     await logAdminAction(adminId, "MiniApp Admin", "Balance Added", "", amt, targetId);
     try { await bot.api.sendMessage(targetId, "💰 <b>Balance Added!</b>\n\nAmount: " + RUPEE + amt.toFixed(2) + "\nNew Balance: " + RUPEE + user.balance.toFixed(2), { parse_mode: "HTML" }).catch(() => { }); } catch (e) { }
@@ -9810,10 +9813,12 @@ app.post("/miniapp/api/admin/remove-balance", async (req, res) => {
     var targetId = parseMiniAppUserId(body.userId);
     var amt = parseFloat(body.amount);
     if (!targetId) return res.json({ success: false, error: "Enter valid User ID" });
-    if (isNaN(amt) || amt <= 0) return res.json({ success: false, error: "Enter valid amount" });
-    var user = await getUser(targetId);
-    user.balance = (user.balance || 0) - amt;
-    await user.save();
+    if (!Number.isFinite(amt) || amt <= 0) return res.json({ success: false, error: "Enter valid amount" });
+    var user = await User.findOneAndUpdate(
+      { userId: targetId },
+      { $inc: { balance: -amt }, $setOnInsert: { walletId: String(targetId) } },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    );
     await logBalanceHistory(targetId, "Admin Removed Balance (MiniApp)", -amt);
     await logAdminAction(adminId, "MiniApp Admin", "Balance Removed", "", amt, targetId);
     try { await bot.api.sendMessage(targetId, "💸 <b>Balance Removed</b>\n\nAmount: " + RUPEE + amt.toFixed(2) + "\nNew Balance: " + RUPEE + user.balance.toFixed(2), { parse_mode: "HTML" }).catch(() => { }); } catch (e) { }
