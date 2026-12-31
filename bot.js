@@ -145,10 +145,87 @@ function convertOutgoingDisplayPayload(value, key) {
   return converted;
 }
 
-// Format only Telegram-visible text/captions and button labels at send time.
+function normalizeInlineButtonColorLabel(value) {
+  return String(value || "").normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase()
+    .replace(/\b\d+(?:[.,]\d+)?\b/g, "#").slice(0, 120);
+}
+
+function inlineButtonColorKey(value) {
+  var normalized = normalizeInlineButtonColorLabel(value);
+  return crypto.createHash("sha256").update(normalized).digest("hex").slice(0, 16);
+}
+
+function safeInlineButtonCatalogLabel(value) {
+  return String(value || "Inline button").trim().replace(/@[A-Za-z0-9_]{3,}/g, "@user").replace(/\b\d{4,}\b/g, "#").slice(0, 80) || "Inline button";
+}
+
+function scheduleInlineButtonCatalogSave(catalog) {
+  configCache.data["inline_button_catalog"] = catalog;
+  if (global.inlineButtonCatalogSaveTimer) return;
+  global.inlineButtonCatalogSaveTimer = setTimeout(async function() {
+    global.inlineButtonCatalogSaveTimer = null;
+    try { await setConfig("inline_button_catalog", configCache.data["inline_button_catalog"] || {}); }
+    catch (error) { console.error("Inline button catalog save failed:", error && error.message || error); }
+  }, 500);
+  if (global.inlineButtonCatalogSaveTimer.unref) global.inlineButtonCatalogSaveTimer.unref();
+}
+
+async function applyInlineButtonColors(payload) {
+  if (!payload || typeof payload !== "object") return payload;
+  var markup = payload.reply_markup;
+  if (!markup || typeof markup !== "object") return payload;
+  var rows = Array.isArray(markup.inline_keyboard) ? markup.inline_keyboard : null;
+  if (!rows) return payload;
+
+  var enabled = (await getConfig("inline_button_colors_enabled", true).catch(function() { return true; })) === true;
+  var styles = await getConfig("inline_button_styles", {}).catch(function() { return {}; });
+  if (!styles || typeof styles !== "object" || Array.isArray(styles)) styles = {};
+  var catalog = await getConfig("inline_button_catalog", {}).catch(function() { return {}; });
+  if (!catalog || typeof catalog !== "object" || Array.isArray(catalog)) catalog = {};
+  var adminLayout = await getConfig("admin_panel_layout", DEFAULT_ADMIN_PANEL_LAYOUT).catch(function() { return DEFAULT_ADMIN_PANEL_LAYOUT; });
+  var adminStyles = new Map((Array.isArray(adminLayout) ? adminLayout : []).map(function(button) { return [String(button.key || ""), button.style || "none"]; }));
+  var catalogChanged = false;
+  rows.forEach(function(row) {
+    if (!Array.isArray(row)) return;
+    row.forEach(function(button) {
+      if (!button || typeof button !== "object" || typeof button.text !== "string") return;
+      var label = safeInlineButtonCatalogLabel(button.text);
+      var key = inlineButtonColorKey(button.text);
+      if (!catalog[key]) {
+        if (Object.keys(catalog).length < 500) {
+          catalog[key] = { label: label };
+          catalogChanged = true;
+        }
+      } else if (catalog[key] && typeof catalog[key] === "object" && catalog[key].label !== label) {
+        catalog[key].label = label;
+        catalogChanged = true;
+      }
+      var selected = Object.prototype.hasOwnProperty.call(styles, key) ? styles[key] : undefined;
+      var callbackData = typeof button.callback_data === "string" ? button.callback_data : "";
+      if (selected === undefined) {
+        var legacyKey = {
+          balance_statement: "balance_statement", wallet_statement: "balance_statement",
+          live_fund: "live_fund", refresh_balance_only: "refresh_balance_only",
+          wallet_refresh: "refresh_balance_only", check_join: "check_join"
+        }[callbackData];
+        if (legacyKey && Object.prototype.hasOwnProperty.call(styles, legacyKey)) selected = styles[legacyKey];
+      }
+      if (selected === undefined && adminStyles.has(callbackData)) selected = adminStyles.get(callbackData);
+      if (!enabled) delete button.style;
+      else if (selected === undefined) return;
+      else if (["primary", "success", "danger"].indexOf(selected) >= 0) button.style = selected;
+      else delete button.style;
+    });
+  });
+  if (catalogChanged) scheduleInlineButtonCatalogSave(catalog);
+  return payload;
+}
+
+// Apply text formatting and centrally-controlled Telegram button colors to every outgoing inline keyboard.
 bot.api.config.use(async function(prev, method, payload, signal) {
   var smallCapsEnabled = await getConfig("small_caps_enabled", true).catch(function() { return true; });
   var outgoingPayload = smallCapsEnabled === true ? convertOutgoingDisplayPayload(payload, "") : payload;
+  outgoingPayload = await applyInlineButtonColors(outgoingPayload);
   return prev(method, outgoingPayload, signal);
 });
 
@@ -1092,6 +1169,21 @@ function canonicalTaskKeyboardLabel(label) {
   return standardTaskLabels.indexOf(text) >= 0 ? "📋 " + toSmallCaps("Bot Task") : text;
 }
 
+function normalizeKeyboardButtonText(value) {
+  return String(value || "").normalize("NFKC").replace(/[\u200B-\u200F\uFE0E\uFE0F]/g, "").replace(/\s+/g, " ").trim().toLocaleLowerCase();
+}
+
+function mainKeyboardButtonMatches(button, value) {
+  if (!button || button.hidden) return false;
+  var labels = [button.name, toSmallCapsDisplay(button.name)];
+  if (button.key === "btn_tasks") {
+    var taskLabel = canonicalTaskKeyboardLabel(button.name);
+    labels.push(taskLabel, toSmallCapsDisplay(taskLabel));
+  }
+  var target = normalizeKeyboardButtonText(value);
+  return labels.some(function(label) { return normalizeKeyboardButtonText(label) === target; });
+}
+
 const DEFAULT_KEYBOARD_LAYOUT = [
   { name: "📋 ʙᴏᴛ ᴛᴀꜱᴋ", key: "btn_tasks", row: 0, hidden: false, style: "" },
   { name: `💸 ${toSmallCaps("My Balance")}`, key: "btn_balance", row: 0, hidden: false, style: "" },
@@ -1992,7 +2084,7 @@ bot.callbackQuery("adm_keyboard_custom", async function(ctx) {
   ctx.answerCallbackQuery().catch(function() { });
   if (!(await isAdmin(ctx.from.id))) return;
   var layout = configCache.data["keyboard_layout"] || DEFAULT_KEYBOARD_LAYOUT;
-  var text = "<b>\u2328\uFE0F Keyboard Buttons Customizing</b>\n\n\uD83D\uDC47 Manage your keyboard buttons:";
+  var text = "<b>\u2328\uFE0F Keyboard Buttons Customizing</b>\n\nManage reply-keyboard names, visibility, order, and Telegram-supported colors (blue, green, red, or no color). Inline buttons can be customized in the Inline Button Colors menu.";
   var kb = new InlineKeyboard();
   for (var i = 0; i < layout.length; i++) {
     var btn = layout[i];
@@ -2007,6 +2099,8 @@ bot.callbackQuery("adm_keyboard_custom", async function(ctx) {
     );
   }
   kb.row({ text: "Reset to Default", callback_data: "kbc_reset", style: "danger" });
+  kb.row({ text: "Clear Colors on All Keyboard Buttons", callback_data: "kbc_clear_colors", style: "primary" });
+  kb.row({ text: "Update All Users (No Message)", callback_data: "kbc_update_all", style: "success" });
   kb.row({ text: "Back to Theme", callback_data: "adm_customize_theme", style: "primary" });
   await ctx.editMessageText(text, { reply_markup: kb, parse_mode: "HTML" }).catch(function() { });
 });
@@ -2107,59 +2201,158 @@ bot.callbackQuery("kbc_reset", async function(ctx) {
   if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(function() { });
   configCache.data["keyboard_layout"] = DEFAULT_KEYBOARD_LAYOUT;
   await setConfig("keyboard_layout", DEFAULT_KEYBOARD_LAYOUT);
-  await ctx.answerCallbackQuery({ text: "Reset!" }).catch(function() { });
+  await setConfig("inline_button_styles", {});
+  await setConfig("inline_button_colors_enabled", true);
+  await UserPreference.updateMany({}, { $unset: { keyboardLayout: "" } });
+  await ctx.answerCallbackQuery({ text: "Default keyboard restored for all users" }).catch(function() { });
+  await ctx.editMessageText("✅ Default keyboard restored. Users see it on their next bot reply; no broadcast message was sent.", { reply_markup: { inline_keyboard: [[{ text: "Back to Keyboard Customization", callback_data: "adm_keyboard_custom", style: "primary" }]] } }).catch(function() { });
+});
+bot.callbackQuery("kbc_clear_colors", async function(ctx) {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(function() { });
+  var layout = configCache.data["keyboard_layout"] || DEFAULT_KEYBOARD_LAYOUT;
+  layout.forEach(function(button) { button.style = ""; });
+  configCache.data["keyboard_layout"] = layout;
+  await setConfig("keyboard_layout", layout);
+  await UserPreference.updateMany({}, { $unset: { keyboardLayout: "" } });
+  await ctx.answerCallbackQuery({ text: "All reply-keyboard colors cleared" }).catch(function() { });
+  await ctx.editMessageText("⚪ All main keyboard button colors are cleared. The change applies on users' next bot reply without a broadcast.", { reply_markup: { inline_keyboard: [[{ text: "Back to Keyboard Customization", callback_data: "adm_keyboard_custom", style: "primary" }]] } }).catch(function() { });
+});
+bot.callbackQuery("kbc_update_all", async function(ctx) {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(function() { });
+  await ctx.answerCallbackQuery().catch(function() { });
+  await ctx.editMessageText("<b>Apply the current keyboard to all users?</b>\n\nThis clears per-user keyboard overrides. The new keyboard appears on each user's next bot reply. No broadcast or notification is sent.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "✅ Confirm Update All", callback_data: "kbc_update_all_confirm", style: "success" }], [{ text: "Cancel", callback_data: "adm_keyboard_custom", style: "danger" }]] } }).catch(function() { });
+});
+bot.callbackQuery("kbc_update_all_confirm", async function(ctx) {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(function() { });
+  var layout = configCache.data["keyboard_layout"] || DEFAULT_KEYBOARD_LAYOUT;
+  await setConfig("keyboard_layout", layout);
+  await UserPreference.updateMany({}, { $unset: { keyboardLayout: "" } });
+  await ctx.answerCallbackQuery({ text: "Keyboard updated for all users" }).catch(function() { });
+  await ctx.editMessageText("✅ Current keyboard saved for all users. It will appear on their next bot reply; no notification was sent.", { reply_markup: { inline_keyboard: [[{ text: "Back to Keyboard Customization", callback_data: "adm_keyboard_custom", style: "primary" }]] } }).catch(function() { });
 });
 
-bot.callbackQuery("adm_inline_colors", async function(ctx) {
-  ctx.answerCallbackQuery().catch(function() { });
-  if (!(await isAdmin(ctx.from.id))) return;
-  var inlineButtons = [
-    { key: "balance_statement", name: "\uD83D\uDCCA Balance Statement" },
-    { key: "live_fund", name: "\uD83D\uDCB0 Live Fund" },
-    { key: "refresh_balance_only", name: "\uD83D\uDD04 Refresh Balance" },
-    { key: "check_join", name: "\u2705 Claim Join" }
-  ];
+function renderInlineColorIcon(style) {
+  return style === "success" ? "🟢" : style === "danger" ? "🔴" : style === "primary" ? "🔵" : "⚪";
+}
+
+function getInlineColorSelection(styles, callbackData, buttonKey) {
+  if (Object.prototype.hasOwnProperty.call(styles, buttonKey)) return styles[buttonKey];
+  var legacy = {
+    balance_statement: "balance_statement",
+    wallet_statement: "balance_statement",
+    live_fund: "live_fund",
+    refresh_balance_only: "refresh_balance_only",
+    wallet_refresh: "refresh_balance_only",
+    check_join: "check_join",
+    user_deposit: "deposit"
+  }[callbackData];
+  if (!legacy) {
+    var legacyByButtonKey = {};
+    legacyByButtonKey[inlineButtonColorKey("📊 " + toSmallCaps("Balance Statement"))] = "balance_statement";
+    legacyByButtonKey[inlineButtonColorKey("💰 " + toSmallCaps("Live Fund"))] = "live_fund";
+    legacyByButtonKey[inlineButtonColorKey("🔄 " + toSmallCaps("Refresh"))] = "refresh_balance_only";
+    legacyByButtonKey[inlineButtonColorKey("💰 " + toSmallCaps("Deposit"))] = "deposit";
+    legacyByButtonKey[inlineButtonColorKey("✅ Claim")] = "check_join";
+    legacy = legacyByButtonKey[buttonKey];
+  }
+  return legacy && Object.prototype.hasOwnProperty.call(styles, legacy) ? styles[legacy] : "none";
+}
+
+async function renderInlineColorPage(ctx, page) {
+  page = Math.max(0, Number.isInteger(Number(page)) ? Number(page) : 0);
+  var catalog = await getConfig("inline_button_catalog", {});
+  if (!catalog || typeof catalog !== "object" || Array.isArray(catalog)) catalog = {};
+  var seedLabels = ["📊 " + toSmallCaps("Balance Statement"), "💰 " + toSmallCaps("Live Fund"), "🔄 " + toSmallCaps("Refresh"), "💰 " + toSmallCaps("Deposit"), "✅ Claim"];
+  seedLabels.forEach(function(label) {
+    var key = inlineButtonColorKey(label);
+    if (!catalog[key]) catalog[key] = { label: label };
+  });
+  configCache.data["inline_button_catalog"] = catalog;
+  await setConfig("inline_button_catalog", catalog);
   var styles = await getConfig("inline_button_styles", {});
-  var text = "<b>\uD83C\uDFA8 Inline Button Colors</b>\n\n\uD83D\uDC47 Manage colors for each inline button:";
+  if (!styles || typeof styles !== "object" || Array.isArray(styles)) styles = {};
+  var colorsEnabled = (await getConfig("inline_button_colors_enabled", true)) === true;
+  var entries = Object.keys(catalog).map(function(key) {
+    var value = catalog[key];
+    return { key: key, label: String(value && value.label || value || "Inline button").slice(0, 80) };
+  }).sort(function(a, b) { return a.label.localeCompare(b.label); });
+  var perPage = 30;
+  var totalPages = Math.max(1, Math.ceil(entries.length / perPage));
+  if (page >= totalPages) page = totalPages - 1;
+  var startIndex = page * perPage;
+  var pageEntries = entries.slice(startIndex, startIndex + perPage);
+  var text = "<b>🎨 Inline Button Colors</b>\n\nChoose a button to set its Telegram color. Unconfigured buttons stay uncolored.\n\nAll inline colors: " + (colorsEnabled ? "🟢 ON" : "⚪ OFF") + "\nButtons found: " + entries.length + " · Page " + (page + 1) + "/" + totalPages;
   var kb = new InlineKeyboard();
-  for (var i = 0; i < inlineButtons.length; i++) {
-    var btn = inlineButtons[i];
-    var style = styles[btn.key] || "";
-    var styleIcon = style === "success" ? "\uD83D\uDFE2" : style === "danger" ? "\uD83D\uDD34" : style === "primary" ? "\uD83D\uDD35" : "\u26AA";
-    kb.row({ text: styleIcon + " " + btn.name, callback_data: "ibc_style_" + btn.key, style: style === "success" ? "success" : style === "danger" ? "danger" : "primary" });
+  kb.row({ text: colorsEnabled ? "Turn All Colors OFF" : "Turn All Colors ON", callback_data: "ibc_toggle_all", style: colorsEnabled ? "danger" : "success" });
+  pageEntries.forEach(function(entry) {
+    var selection = getInlineColorSelection(styles, "", entry.key);
+    var current = ["primary", "success", "danger"].indexOf(selection) >= 0 ? selection : "none";
+    kb.row({ text: renderInlineColorIcon(current) + " " + entry.label, callback_data: "ibc_color_" + entry.key + "_" + page, style: current === "none" ? "primary" : current });
+  });
+  if (totalPages > 1) {
+    var nav = [];
+    if (page > 0) nav.push({ text: "⬅️ Previous", callback_data: "ibc_page_" + (page - 1), style: "primary" });
+    if (page + 1 < totalPages) nav.push({ text: "Next ➡️", callback_data: "ibc_page_" + (page + 1), style: "primary" });
+    if (nav.length) kb.row.apply(kb, nav);
   }
   kb.row({ text: "Back to Theme", callback_data: "adm_customize_theme", style: "primary" });
   await ctx.editMessageText(text, { reply_markup: kb, parse_mode: "HTML" }).catch(function() { });
-});
+}
 
-bot.callbackQuery(/^ibc_style_/, async function(ctx) {
-  ctx.answerCallbackQuery().catch(function() { });
-  if (!(await isAdmin(ctx.from.id))) return;
-  var btnKey = ctx.callbackQuery.data.replace("ibc_style_", "");
-  var styles = await getConfig("inline_button_styles", {});
-  var cur = styles[btnKey] || "";
-  var kb = new InlineKeyboard();
-  for (var i = 0; i < STYLE_OPTIONS.length; i++) {
-    var opt = STYLE_OPTIONS[i];
-    var check = cur === opt.key ? "\u2705 " : "";
-    var style = opt.key === "success" ? "success" : opt.key === "danger" ? "danger" : "primary";
-    kb.row({ text: check + opt.name, callback_data: "ibc_set_" + btnKey + "_" + (opt.key || "none"), style: style });
-  }
-  kb.row({ text: "Back", callback_data: "adm_inline_colors", style: "primary" });
-  await ctx.editMessageText("\uD83C\uDFA8 <b>Select Color</b>", { reply_markup: kb, parse_mode: "HTML" }).catch(function() { });
-});
-
-bot.callbackQuery(/^ibc_set_/, async function(ctx) {
+bot.callbackQuery("adm_inline_colors", async function(ctx) {
   if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(function() { });
-  var data = ctx.callbackQuery.data.replace("ibc_set_", "");
-  var parts = data.split("_");
-  var style = parts.pop();
-  var btnKey = parts.join("_");
+  await ctx.answerCallbackQuery().catch(function() { });
+  await renderInlineColorPage(ctx, 0);
+});
+
+bot.callbackQuery(/^ibc_page_\d+$/, async function(ctx) {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(function() { });
+  var page = Number(ctx.callbackQuery.data.replace("ibc_page_", ""));
+  await ctx.answerCallbackQuery().catch(function() { });
+  await renderInlineColorPage(ctx, page);
+});
+
+bot.callbackQuery("ibc_toggle_all", async function(ctx) {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(function() { });
+  var enabled = (await getConfig("inline_button_colors_enabled", true)) === true;
+  await setConfig("inline_button_colors_enabled", !enabled);
+  await ctx.answerCallbackQuery({ text: !enabled ? "All inline colors enabled" : "All inline colors turned off" }).catch(function() { });
+  await renderInlineColorPage(ctx, 0);
+});
+
+bot.callbackQuery(/^ibc_color_[a-f0-9]{16}_\d+$/, async function(ctx) {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(function() { });
+  var match = ctx.callbackQuery.data.match(/^ibc_color_([a-f0-9]{16})_(\d+)$/);
+  var buttonKey = match[1];
+  var page = Number(match[2]);
+  var catalog = await getConfig("inline_button_catalog", {});
+  var entry = catalog && catalog[buttonKey];
+  if (!entry) return ctx.answerCallbackQuery({ text: "Button not found", show_alert: true }).catch(function() { });
   var styles = await getConfig("inline_button_styles", {});
-  styles[btnKey] = style === "none" ? "" : style;
+  var current = getInlineColorSelection(styles || {}, "", buttonKey);
+  var kb = new InlineKeyboard();
+  [
+    { key: "primary", name: "🔵 Blue" },
+    { key: "success", name: "🟢 Green" },
+    { key: "danger", name: "🔴 Red" },
+    { key: "none", name: "⚪ No Color" }
+  ].forEach(function(option) {
+    kb.row({ text: (current === option.key ? "✅ " : "") + option.name, callback_data: "ibc_set_" + buttonKey + "_" + option.key + "_" + page, style: option.key === "none" ? "primary" : option.key });
+  });
+  kb.row({ text: "Back", callback_data: "ibc_page_" + page, style: "primary" });
+  await ctx.answerCallbackQuery().catch(function() { });
+  await ctx.editMessageText("🎨 <b>Color for " + escapeHtml(String(entry.label || "Inline button")) + "</b>\n\nTelegram supports blue, green, red, or no color.", { parse_mode: "HTML", reply_markup: kb }).catch(function() { });
+});
+
+bot.callbackQuery(/^ibc_set_[a-f0-9]{16}_(?:primary|success|danger|none)_\d+$/, async function(ctx) {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(function() { });
+  var match = ctx.callbackQuery.data.match(/^ibc_set_([a-f0-9]{16})_(primary|success|danger|none)_(\d+)$/);
+  var styles = await getConfig("inline_button_styles", {});
+  if (!styles || typeof styles !== "object" || Array.isArray(styles)) styles = {};
+  styles[match[1]] = match[2];
   await setConfig("inline_button_styles", styles);
-  await ctx.answerCallbackQuery({ text: "\u2705 Color updated!" }).catch(function() { });
-  await ctx.editMessageText("\u2705 Color updated! Use back to continue.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "adm_inline_colors", style: "primary" }]] } }).catch(function() { });
+  await ctx.answerCallbackQuery({ text: "Inline button color saved" }).catch(function() { });
+  await renderInlineColorPage(ctx, Number(match[3]));
 });
 
 bot.callbackQuery("adm_panel_custom", async function(ctx) {
@@ -6503,6 +6696,13 @@ bot.on("message:text", async (ctx, next) => {
       await ctx.reply("Back to menu", { reply_markup: await buildKeyboardFromLayout(userId), parse_mode: "HTML" }).catch(() => { });
       return;
     }
+    if (state === "AWAITING_WITHDRAW_METHOD") {
+      var activeKeyboardLayout = await getCurrentKeyboardLayoutForUser(userId);
+      if (activeKeyboardLayout.some(function(button) { return mainKeyboardButtonMatches(button, text); })) {
+        delete userState[userId];
+        state = undefined;
+      }
+    }
     if (state) {
       if (state === "DEPOSIT_AMOUNT") {
         var amt = Number(text.replace(/[₹,\s]/g, ""));
@@ -6781,11 +6981,7 @@ bot.on("message:text", async (ctx, next) => {
     var userF = await getUser(userId);
     var layout = await getCurrentKeyboardLayoutForUser(userId);
     var findKeyByName = function(name) {
-      var btn = layout.find(function(b) {
-        if (b.hidden) return false;
-        if (b.name === name) return true;
-        return b.key === "btn_tasks" && canonicalTaskKeyboardLabel(b.name) === canonicalTaskKeyboardLabel(name);
-      });
+      var btn = layout.find(function(button) { return mainKeyboardButtonMatches(button, name); });
       return btn ? btn.key : null;
     };
     var matchedKey = findKeyByName(text);
