@@ -22,6 +22,15 @@
     <p>Enter your code below to get instant cashback in your account</p>
   </div>
 
+  <div class="gift-form" id="giftReferralCard" style="margin-top:12px;">
+    <label>YOUR REFERRALS</label>
+    <div id="giftReferralCount">Loading referrals…</div>
+    <div class="input-row" style="margin-top:10px;">
+      <input type="text" id="giftReferralLink" readonly placeholder="Your invite link">
+      <button type="button" onclick="copyGiftReferralLink()">COPY</button>
+    </div>
+  </div>
+
   <div class="gift-form">
     <label>GIFT CODE</label>
     <div class="input-row">
@@ -60,6 +69,29 @@ if (tg) {
 
 if (window.lucide?.createIcons) window.lucide.createIcons();
 
+async function loadGiftReferralInfo() {
+  if (!userId) return;
+  try {
+    const response = await fetch('/miniapp/api/gift/referral-info', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: userId }) });
+    const data = await response.json();
+    if (data.success) {
+      document.getElementById('giftReferralCount').textContent = 'Verified referrals: ' + Number(data.referrals || 0);
+      const input = document.getElementById('giftReferralLink');
+      input.value = data.referralLink || '';
+      input.parentElement.style.display = data.referralLink ? 'flex' : 'none';
+    } else document.getElementById('giftReferralCount').textContent = data.error || 'Could not load referrals.';
+  } catch (error) { document.getElementById('giftReferralCount').textContent = 'Could not load referrals.'; }
+}
+
+async function copyGiftReferralLink() {
+  const link = document.getElementById('giftReferralLink').value;
+  if (!link) return;
+  try { await navigator.clipboard.writeText(link); document.getElementById('giftReferralCount').textContent += ' · Link copied'; }
+  catch (error) { document.getElementById('giftReferralLink').select(); document.execCommand('copy'); }
+}
+
+loadGiftReferralInfo();
+
 async function claimGift() {
   const input = document.getElementById('giftCode');
   const msg = document.getElementById('giftMsg');
@@ -87,7 +119,7 @@ async function claimGift() {
     });
     const data = await res.json();
     if (data.success) {
-      msg.textContent = 'Success! ₹' + (parseFloat(data.amount) || 0).toFixed(2) + ' added to your balance.';
+      msg.textContent = (data.message || 'Gift code claimed!') + ' ₹' + (parseFloat(data.amount) || 0).toFixed(2) + ' added to your balance.' + (Number.isFinite(Number(data.newBalance)) ? ' New balance: ₹' + Number(data.newBalance).toFixed(2) + '.' : '');
       msg.classList.add('success');
       input.value = '';
       if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
