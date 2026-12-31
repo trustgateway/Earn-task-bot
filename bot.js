@@ -2281,7 +2281,7 @@ async function renderInlineColorPage(ctx, page) {
   if (page >= totalPages) page = totalPages - 1;
   var startIndex = page * perPage;
   var pageEntries = entries.slice(startIndex, startIndex + perPage);
-  var text = "<b>🎨 Inline Button Colors</b>\n\nChoose a button to set its Telegram color. Unconfigured buttons stay uncolored.\n\nAll inline colors: " + (colorsEnabled ? "🟢 ON" : "⚪ OFF") + "\nButtons found: " + entries.length + " · Page " + (page + 1) + "/" + totalPages;
+  var text = "<b>🎨 Inline Button Colors</b>\n\nChoose a button to set its Telegram color. Unconfigured buttons keep their current default; choose No Color to remove it.\n\nAll inline colors: " + (colorsEnabled ? "🟢 ON" : "⚪ OFF") + "\nButtons found: " + entries.length + " · Page " + (page + 1) + "/" + totalPages;
   var kb = new InlineKeyboard();
   kb.row({ text: colorsEnabled ? "Turn All Colors OFF" : "Turn All Colors ON", callback_data: "ibc_toggle_all", style: colorsEnabled ? "danger" : "success" });
   pageEntries.forEach(function(entry) {
