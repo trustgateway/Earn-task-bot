@@ -1397,7 +1397,7 @@ html,body { background:#030303 !important;color:#ededed !important; }
       <section class="module-directory" aria-labelledby="moduleDirectoryTitle">
         <div class="module-directory-heading">
           <div><span class="module-eyebrow">CONTROL CENTER</span><h2 id="moduleDirectoryTitle">Admin Modules</h2></div>
-          <span class="module-count">12 MODULES</span>
+          <span class="module-count">13 MODULES</span>
         </div>
 
         <div class="module-section-title"><i data-lucide="activity"></i><span>OPERATIONS</span></div>
@@ -1413,6 +1413,7 @@ html,body { background:#030303 !important;color:#ededed !important; }
         <div class="modules-grid">
           <button class="module-card" type="button" onclick="switchTab('limits')"><span class="module-icon-wrap"><i data-lucide="sliders-horizontal"></i></span><span class="module-title">Limits & Methods</span><span class="module-caption">Withdrawal and deposit rules</span></button>
           <button class="module-card" type="button" onclick="switchTab('gateways')"><span class="module-icon-wrap"><i data-lucide="globe-2"></i></span><span class="module-title">Payment Gateways</span><span class="module-caption">Configure active gateways</span></button>
+          <button class="module-card" type="button" onclick="switchTab('giftcodes')"><span class="module-icon-wrap"><i data-lucide="gift"></i></span><span class="module-title">Gift Codes</span><span class="module-caption">Create, edit and manage claims</span></button>
           <button class="module-card" type="button" onclick="switchTab('balance')"><span class="module-icon-wrap"><i data-lucide="wallet-cards"></i></span><span class="module-title">Balance Tools</span><span class="module-caption">Add or remove user balance</span></button>
           <button class="module-card" type="button" onclick="switchTab('toggles')"><span class="module-icon-wrap"><i data-lucide="toggle-right"></i></span><span class="module-title">Feature Toggles</span><span class="module-caption">Control available features</span></button>
           <button class="module-card" type="button" onclick="switchTab('customize')"><span class="module-icon-wrap"><i data-lucide="palette"></i></span><span class="module-title">Theme & Branding</span><span class="module-caption">Customize Mini App identity</span></button>
@@ -1630,6 +1631,37 @@ html,body { background:#030303 !important;color:#ededed !important; }
       </div>
       <div id="gatewayList" class="admin-list">
         <div class="loading-container"><div class="loading-spinner"></div></div>
+      </div>
+    </div>
+
+    <!-- MINI APP GIFT CODE MANAGEMENT -->
+    <div id="tab-giftcodes" class="tab-content">
+      <div class="glass tg-manager-card" style="padding:16px;margin-bottom:14px;">
+        <div class="section-title"><i data-lucide="gift" class="icon"></i><span id="giftFormTitle">Create Gift Code</span></div>
+        <p class="tg-manager-help">Bot and Mini App claims share the same code, claim limit, referral requirement and balance ledger.</p>
+        <input id="giftOriginalCode" type="hidden">
+        <label class="tg-field-label" for="giftCodeInput">Code</label>
+        <div class="customize-row"><input id="giftCodeInput" class="tg-manager-input" maxlength="40" placeholder="WELCOME100" autocomplete="off" autocapitalize="characters"><button class="btn-save" type="button" onclick="generateGiftCodeInAdmin()" style="flex:0 0 auto;padding:12px 14px;">Auto</button></div>
+        <label class="tg-field-label" for="giftAmountInput">Reward (₹)</label>
+        <input id="giftAmountInput" class="tg-manager-input" type="number" min="0" step="0.01" placeholder="100">
+        <label class="tg-field-label" for="giftMinReferralsInput">Minimum referrals</label>
+        <input id="giftMinReferralsInput" class="tg-manager-input" type="number" min="0" step="1" value="0">
+        <label class="tg-field-label" for="giftClaimLimitInput">Claim limit (users)</label>
+        <input id="giftClaimLimitInput" class="tg-manager-input" type="number" min="1" step="1" value="1">
+        <label class="tg-field-label" for="giftClaimMessageInput">Claim success message</label>
+        <textarea id="giftClaimMessageInput" class="tg-manager-input" maxlength="500" placeholder="Code claimed successfully!"></textarea>
+        <div class="tg-manager-button-row"><button id="giftSaveButton" class="tg-primary-button" type="button" onclick="saveGiftCodeFromAdmin()"><i data-lucide="circle-plus"></i><span>Save gift code</span></button><button class="tg-secondary-button" type="button" onclick="resetGiftCodeForm()"><i data-lucide="x"></i><span>Clear form</span></button></div>
+      </div>
+      <div class="glass tg-manager-card" style="padding:16px;margin-bottom:14px;">
+        <div class="section-title"><i data-lucide="radio" class="icon"></i><span>Proof channel notifications</span></div>
+        <p class="tg-manager-help">When enabled, each successful claim is reported to this group/channel. The bot must be an administrator there.</p>
+        <label class="tg-field-label" for="giftProofChannelInput">Channel @username or numeric ID</label>
+        <input id="giftProofChannelInput" class="tg-manager-input" placeholder="@yourchannel or -100..." autocomplete="off">
+        <div class="tg-manager-button-row"><button class="tg-primary-button" type="button" onclick="saveGiftProofSettings()"><i data-lucide="save"></i><span>Save channel</span></button><button id="giftNotifyToggle" class="tg-secondary-button" type="button" onclick="toggleGiftProofNotifications()">Notifications OFF</button></div>
+      </div>
+      <div class="glass tg-manager-card" style="padding:16px;">
+        <div class="section-title"><i data-lucide="tickets" class="icon"></i><span>Current gift codes</span></div>
+        <div id="giftCodesList" class="admin-list"><div class="loading-container"><div class="loading-spinner"></div></div></div>
       </div>
     </div>
 
@@ -2392,6 +2424,7 @@ function switchTab(tab) {
   else if (tab === 'users') loadUsers();
   else if (tab === 'limits') loadLimits();
   else if (tab === 'gateways') loadGateways();
+  else if (tab === 'giftcodes') loadGiftCodesAdmin();
   else if (tab === 'toggles') loadToggles();
   else if (tab === 'customize') loadCustomize();
   else if (tab === 'settings') loadSettings();
@@ -3246,6 +3279,122 @@ function deleteGateway(name) {
 }
 
 // ============================================================
+// 🎁 GIFT CODE MANAGEMENT
+// ============================================================
+let editingGiftCode = '';
+
+function generateGiftCodeInAdmin() {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  let code = 'GIFT-';
+  for (let i = 0; i < 8; i++) code += chars[Math.floor(Math.random() * chars.length)];
+  document.getElementById('giftCodeInput').value = code;
+}
+
+function resetGiftCodeForm() {
+  editingGiftCode = '';
+  document.getElementById('giftOriginalCode').value = '';
+  document.getElementById('giftCodeInput').value = '';
+  document.getElementById('giftAmountInput').value = '';
+  document.getElementById('giftMinReferralsInput').value = '0';
+  document.getElementById('giftClaimLimitInput').value = '1';
+  document.getElementById('giftClaimMessageInput').value = 'Code claimed successfully!';
+  document.getElementById('giftFormTitle').textContent = 'Create Gift Code';
+  document.querySelector('#giftSaveButton span').textContent = 'Save gift code';
+}
+
+async function loadGiftCodesAdmin() {
+  const list = document.getElementById('giftCodesList');
+  if (!list) return;
+  list.innerHTML = '<div class="loading-container"><div class="loading-spinner"></div></div>';
+  const data = await apiCall('/miniapp/api/admin/gift-codes');
+  if (!data.success) {
+    list.innerHTML = `<div class="empty-state"><div>${escapeHtml(data.error || 'Could not load gift codes')}</div></div>`;
+    renderIcons();
+    return;
+  }
+  const settings = data.settings || {};
+  document.getElementById('giftProofChannelInput').value = settings.channelId || '';
+  const toggle = document.getElementById('giftNotifyToggle');
+  toggle.textContent = settings.notifyEnabled ? 'Notifications ON' : 'Notifications OFF';
+  toggle.classList.toggle('btn-approve', !!settings.notifyEnabled);
+  const rows = data.codes || [];
+  if (!rows.length) {
+    list.innerHTML = '<div class="empty-state"><i data-lucide="gift" class="icon"></i><div>No gift codes created yet</div></div>';
+    renderIcons();
+    return;
+  }
+  list.innerHTML = rows.map(code => {
+    const encoded = encodeURIComponent(code.code);
+    return `<div class="admin-item"><div class="admin-item-header"><div class="admin-item-id"><i data-lucide="ticket" class="icon"></i><span>${escapeHtml(code.code)}</span></div><div class="admin-item-amount">${code.isActive ? 'ACTIVE' : 'OFF'}</div></div><div class="admin-item-row"><i data-lucide="coins" class="icon"></i><span>Reward ₹${Number(code.amount || 0).toFixed(2)} · Referrals ${Number(code.minReferrals || 0)}</span></div><div class="admin-item-row"><i data-lucide="users" class="icon"></i><span>Claims ${Number(code.claimedCount || 0)} / ${Number(code.maxUses || 1)}</span></div><div class="admin-item-actions"><button class="btn-approve" type="button" onclick="editGiftCodeFromAdmin('${encoded}')"><i data-lucide="pencil" class="icon"></i><span>Edit</span></button><button class="btn-approve" type="button" onclick="toggleGiftCodeFromAdmin('${encoded}')"><i data-lucide="${code.isActive ? 'pause' : 'play'}" class="icon"></i><span>${code.isActive ? 'Disable' : 'Enable'}</span></button><button class="btn-reject" type="button" onclick="deleteGiftCodeFromAdmin('${encoded}')"><i data-lucide="trash-2" class="icon"></i><span>Delete</span></button></div></div>`;
+  }).join('');
+  renderIcons();
+}
+
+function editGiftCodeFromAdmin(encodedCode) {
+  const code = decodeURIComponent(encodedCode);
+  apiCall('/miniapp/api/admin/gift-codes').then(data => {
+    if (!data.success) return showToast(data.error || 'Could not load gift code');
+    const gift = (data.codes || []).find(item => item.code === code);
+    if (!gift) return showToast('Gift code not found');
+    editingGiftCode = gift.code;
+    document.getElementById('giftOriginalCode').value = gift.code;
+    document.getElementById('giftCodeInput').value = gift.code;
+    document.getElementById('giftAmountInput').value = gift.amount;
+    document.getElementById('giftMinReferralsInput').value = gift.minReferrals;
+    document.getElementById('giftClaimLimitInput').value = gift.maxUses;
+    document.getElementById('giftClaimMessageInput').value = gift.claimMessage || 'Code claimed successfully!';
+    document.getElementById('giftFormTitle').textContent = 'Edit Gift Code';
+    document.querySelector('#giftSaveButton span').textContent = 'Update gift code';
+    document.getElementById('giftCodeInput').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+}
+
+async function saveGiftCodeFromAdmin() {
+  const code = document.getElementById('giftCodeInput').value.trim().toUpperCase().replace(/\s+/g, '');
+  const amount = Number(document.getElementById('giftAmountInput').value);
+  const minReferrals = Number(document.getElementById('giftMinReferralsInput').value || 0);
+  const maxUses = Number(document.getElementById('giftClaimLimitInput').value || 1);
+  if (!code || !Number.isFinite(amount) || amount < 0 || !Number.isInteger(minReferrals) || minReferrals < 0 || !Number.isInteger(maxUses) || maxUses < 1) return showToast('Check code, reward, referral count and claim limit');
+  const data = await apiCall('/miniapp/api/admin/gift-codes/save', { method: 'POST', body: JSON.stringify({ originalCode: editingGiftCode, code, amount, minReferrals, maxUses, claimMessage: document.getElementById('giftClaimMessageInput').value }) });
+  if (!data.success) { showToast(data.error || 'Could not save gift code'); haptic('error'); return; }
+  showToast(data.message || 'Gift code saved'); haptic('success'); resetGiftCodeForm(); await loadGiftCodesAdmin();
+}
+
+async function saveGiftProofSettings() {
+  const channelId = document.getElementById('giftProofChannelInput').value.trim();
+  const data = await apiCall('/miniapp/api/admin/gift-codes/settings', { method: 'POST', body: JSON.stringify({ channelId }) });
+  if (!data.success) { showToast(data.error || 'Could not save channel'); haptic('error'); return; }
+  showToast('Proof channel saved'); haptic('success'); await loadGiftCodesAdmin();
+}
+
+async function toggleGiftProofNotifications() {
+  const button = document.getElementById('giftNotifyToggle');
+  const channelId = document.getElementById('giftProofChannelInput').value.trim();
+  if (!channelId) return showToast('Set and save a proof channel first');
+  const data = await apiCall('/miniapp/api/admin/gift-codes/settings', { method: 'POST', body: JSON.stringify({ channelId, notifyEnabled: button.textContent.indexOf('ON') < 0 }) });
+  if (!data.success) { showToast(data.error || 'Could not update notifications'); haptic('error'); return; }
+  showToast(data.settings.notifyEnabled ? 'Notifications enabled' : 'Notifications disabled'); haptic('success'); await loadGiftCodesAdmin();
+}
+
+function toggleGiftCodeFromAdmin(encodedCode) {
+  const code = decodeURIComponent(encodedCode);
+  openConfirm('Toggle Gift Code?', `Toggle “${code}” status?`, async () => {
+    const data = await apiCall(`/miniapp/api/admin/gift-codes/toggle/${encodeURIComponent(code)}`, { method: 'POST' });
+    if (data.success) { showToast(data.isActive ? 'Gift code enabled' : 'Gift code disabled'); await loadGiftCodesAdmin(); }
+    else showToast(data.error || 'Could not update gift code');
+  });
+}
+
+function deleteGiftCodeFromAdmin(encodedCode) {
+  const code = decodeURIComponent(encodedCode);
+  openConfirm('Delete Gift Code?', `Delete “${code}” permanently?`, async () => {
+    const data = await apiCall(`/miniapp/api/admin/gift-codes/delete/${encodeURIComponent(code)}`, { method: 'POST' });
+    if (data.success) { if (editingGiftCode === code) resetGiftCodeForm(); showToast('Gift code deleted'); await loadGiftCodesAdmin(); }
+    else showToast(data.error || 'Could not delete gift code');
+  });
+}
+
+// ============================================================
 // 💰 BALANCE MANAGEMENT
 // ============================================================
 async function addBalance() {
@@ -3578,6 +3727,15 @@ window.resetSetting = resetSetting;
 window.addGateway = addGateway;
 window.toggleGateway = toggleGateway;
 window.deleteGateway = deleteGateway;
+window.loadGiftCodesAdmin = loadGiftCodesAdmin;
+window.generateGiftCodeInAdmin = generateGiftCodeInAdmin;
+window.resetGiftCodeForm = resetGiftCodeForm;
+window.saveGiftCodeFromAdmin = saveGiftCodeFromAdmin;
+window.saveGiftProofSettings = saveGiftProofSettings;
+window.toggleGiftProofNotifications = toggleGiftProofNotifications;
+window.editGiftCodeFromAdmin = editGiftCodeFromAdmin;
+window.toggleGiftCodeFromAdmin = toggleGiftCodeFromAdmin;
+window.deleteGiftCodeFromAdmin = deleteGiftCodeFromAdmin;
 window.addBalance = addBalance;
 window.removeBalance = removeBalance;
 window.toggleSetting = toggleSetting;

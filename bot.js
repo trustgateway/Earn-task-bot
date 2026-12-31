@@ -642,6 +642,7 @@ const userSchema = new mongoose.Schema({
   joinedChannels: { type: [String], default: [] },
   withdrawnTotal: { type: Number, default: 0 },
   isBanned: { type: Boolean, default: false },
+  referredBy: { type: Number, default: null },
   createdAt: { type: Date, default: Date.now }
 });
 const User = mongoose.models.User || mongoose.model("User", userSchema);
@@ -693,14 +694,75 @@ const Task = mongoose.models.Task || mongoose.model("Task", taskSchema);
 
 const giftCodeSchema = new mongoose.Schema({
   code: { type: String, required: true },
-  amount: { type: Number, required: true },
+  amount: { type: Number, required: true, min: 0 },
   type: { type: String, default: "redeem" },
-  maxUses: { type: Number, default: 1 },
+  minReferrals: { type: Number, default: 0, min: 0 },
+  maxUses: { type: Number, default: 1, min: 1 },
   usedUsers: { type: [Number], default: [] },
-  createdAt: { type: Date, default: Date.now }
+  claimMessage: { type: String, default: "Code claimed successfully!" },
+  isActive: { type: Boolean, default: true },
+  createdAt: { type: Date, default: Date.now },
+  updatedAt: { type: Date, default: Date.now }
 });
 giftCodeSchema.index({ code: 1, type: 1 }, { unique: true });
 const GiftCode = mongoose.models.GiftCode || mongoose.model("GiftCode", giftCodeSchema);
+
+function normalizeGiftCode(value) {
+  return String(value || "").trim().toUpperCase().replace(/\s+/g, "");
+}
+
+function isValidGiftCode(value) {
+  return /^[A-Z0-9][A-Z0-9_-]{2,39}$/.test(normalizeGiftCode(value));
+}
+
+function generateGiftCode(length) {
+  length = Number.isInteger(Number(length)) ? Math.max(6, Math.min(24, Number(length))) : 8;
+  var chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+  var result = "GIFT-";
+  for (var i = 0; i < length; i++) result += chars.charAt(crypto.randomInt(chars.length));
+  return result;
+}
+
+async function getGiftSettings() {
+  var values = await Promise.all([
+    getConfig("gift_code_channel_id", ""),
+    getConfig("gift_code_channel_title", "Not set"),
+    getConfig("gift_code_notify_enabled", false)
+  ]);
+  return { channelId: String(values[0] || ""), channelTitle: String(values[1] || "Not set"), notifyEnabled: values[2] === true };
+}
+
+async function claimGiftCode(userId, rawCode, source) {
+  var code = normalizeGiftCode(rawCode);
+  if (!isValidGiftCode(code)) return { error: "Invalid gift code" };
+  var candidate = await GiftCode.findOne({ code: code, type: "redeem" }).lean();
+  if (!candidate) candidate = await GiftCode.findOne({ code: { $regex: "^" + code + "$", $options: "i" }, type: "redeem" }).lean();
+  if (!candidate || candidate.isActive === false) return { error: "Invalid or expired gift code" };
+  var referrals = await User.countDocuments({ referredBy: Number(userId) });
+  var needed = Number(candidate.minReferrals || 0);
+  if (referrals < needed) return { error: "This code requires " + needed + " referrals. You have " + referrals + "." };
+  var gift = await GiftCode.findOneAndUpdate({
+    _id: candidate._id, isActive: { $ne: false }, usedUsers: { $ne: Number(userId) },
+    $expr: { $lt: [{ $size: "$usedUsers" }, "$maxUses"] }
+  }, { $addToSet: { usedUsers: Number(userId) } }, { new: true }).lean();
+  if (!gift) return { error: "This gift code was already claimed or has reached its claim limit" };
+  var updatedUser;
+  try {
+    updatedUser = await User.findOneAndUpdate({ userId: Number(userId) }, { $inc: { balance: Number(gift.amount) || 0 } }, { new: true });
+    if (!updatedUser) throw new Error("User account not found");
+    await logBalanceHistory(Number(userId), "Gift Redeemed (" + gift.code + ")" + (source === "Mini App" ? " (Mini App)" : ""), Number(gift.amount) || 0);
+  } catch (error) {
+    await GiftCode.updateOne({ _id: gift._id }, { $pull: { usedUsers: Number(userId) } }).catch(function(rollbackError) { console.error("Gift claim rollback failed:", rollbackError.message); });
+    throw error;
+  }
+  var settings = await getGiftSettings();
+  if (settings.notifyEnabled && settings.channelId) {
+    var label = escapeHtml(updatedUser.firstName || "User");
+    var channelMessage = "🎁 <b>Gift Code Claimed</b>\n\nUser: <a href=\"tg://user?id=" + Number(userId) + "\">" + label + "</a>\nUser ID: <code>" + Number(userId) + "</code>\nCode: <code>" + escapeHtml(gift.code) + "</code>\nAmount: " + RUPEE + Number(gift.amount).toFixed(2) + "\nReferrals: " + referrals;
+    await bot.api.sendMessage(settings.channelId, channelMessage, { parse_mode: "HTML" }).catch(function(error) { console.error("Gift code channel notification failed:", error.message); });
+  }
+  return { gift: gift, user: updatedUser, referrals: referrals, amount: Number(gift.amount) || 0 };
+}
 
 const taskSubmissionSchema = new mongoose.Schema({
   submissionId: { type: String, required: true, unique: true },
@@ -4106,57 +4168,216 @@ bot.callbackQuery("adm_support_clear", async (ctx) => {
   await ctx.editMessageText("<b>Customer Support Cleared!</b>\n\n📌 Current: <code>Not Set</code>", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "adm_support", style: "primary" }]] } }).catch(() => { });
 });
 
+async function renderGiftCodePanel(ctx) {
+  var codes = await GiftCode.find({ type: "redeem" }).sort({ createdAt: -1 }).limit(30).lean();
+  var settings = await getGiftSettings();
+  var text = "<b>🎁 Gift Code Manager</b>\n\nActive codes: " + codes.filter(function(code) { return code.isActive !== false && (code.usedUsers || []).length < Number(code.maxUses || 1); }).length +
+    " / " + codes.length + "\nProof channel: " + escapeHtml(settings.channelTitle || "Not set") + "\nClaim notifications: " + (settings.notifyEnabled ? "🟢 ON" : "🔴 OFF");
+  var kb = new InlineKeyboard();
+  codes.forEach(function(code) {
+    var claimCount = (code.usedUsers || []).length;
+    var status = code.isActive === false ? "🔴" : (claimCount >= Number(code.maxUses || 1) ? "⛔" : "🟢");
+    kb.row({ text: status + " " + code.code + " · " + RUPEE + Number(code.amount || 0).toFixed(2) + " · " + claimCount + "/" + code.maxUses, callback_data: "gc_view_" + code.code, style: code.isActive === false ? "danger" : "primary" });
+  });
+  kb.row({ text: "➕ Create Gift Code", callback_data: "gc_create", style: "success" })
+    .row({ text: "📢 Channel & Notifications", callback_data: "gc_channel", style: "primary" })
+    .row({ text: "Back", callback_data: "admin", style: "primary" });
+  await ctx.editMessageText(text, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
+}
+
+function giftWizardKeyboard(draft) {
+  var ready = !!draft.code && draft.amountSet === true && Number.isFinite(Number(draft.amount)) && Number(draft.amount) >= 0 && Number.isInteger(Number(draft.maxUses)) && Number(draft.maxUses) >= 1;
+  return new InlineKeyboard()
+    .row({ text: draft.code ? "✅ Code: " + draft.code : "1. Code: Auto / Custom", callback_data: "gc_step_code", style: draft.code ? "success" : "primary" })
+    .row({ text: draft.amountSet ? "✅ Amount: " + RUPEE + Number(draft.amount).toFixed(2) : "2. Reward Amount", callback_data: "gc_step_amount", style: draft.amountSet ? "success" : "primary" })
+    .row({ text: "Min Referrals: " + Number(draft.minReferrals || 0), callback_data: "gc_step_ref", style: "primary" })
+    .row({ text: "Claim Limit: " + Number(draft.maxUses || 1), callback_data: "gc_step_limit", style: "primary" })
+    .row({ text: draft.claimMessage ? "Claim Message: Custom" : "Claim Message: Default", callback_data: "gc_step_msg", style: "primary" })
+    .row({ text: ready ? "✅ Create Code" : "Set code and amount first", callback_data: ready ? "gc_draft_save" : "gc_create", style: ready ? "success" : "primary" })
+    .row({ text: "Cancel", callback_data: "adm_create_gift", style: "danger" });
+}
+
+async function renderGiftWizard(ctx, draft) {
+  var text = "<b>✨ " + (draft.originalCode ? "Edit Gift Code" : "Create Gift Code") + "</b>\n\nSet a code (or generate one), reward, minimum referrals, claim limit, and optional success message.";
+  await ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: giftWizardKeyboard(draft) }).catch(() => { });
+}
+
+function newGiftDraft() {
+  return { code: "", amount: null, amountSet: false, minReferrals: 0, maxUses: 1, claimMessage: "Code claimed successfully!" };
+}
+
 bot.callbackQuery("adm_create_gift", async (ctx) => {
   ctx.answerCallbackQuery().catch(() => { });
   if (!(await isAdmin(ctx.from.id))) return;
   await renderGiftCodePanel(ctx);
 });
-
-async function renderGiftCodePanel(ctx) {
-  var codes = await GiftCode.find({ type: "redeem" }).sort({ createdAt: -1 }).limit(20).lean();
-  var totalCodes = await GiftCode.countDocuments({ type: "redeem" });
-  var text = "<b>Gift Codes</b>\n\nTotal: " + totalCodes + "\n\n👇 Click code to edit:";
-  var kb = new InlineKeyboard();
-  for (var i = 0; i < codes.length; i++) {
-    var c = codes[i];
-    var shortCode = c.code.length > 15 ? c.code.substring(0, 15) + "..." : c.code;
-    var status = c.usedUsers.length >= c.maxUses ? "❌" : "✅";
-    kb.row({ text: status + " " + shortCode + " — " + RUPEE + c.amount, callback_data: "gc_view_" + c.code, style: "primary" });
-  }
-  kb.row({ text: "Add Codes", callback_data: "adm_redeem_add", style: "success" }).row({ text: "Back", callback_data: "admin", style: "primary" });
-  await ctx.editMessageText(text, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
-}
-
-bot.callbackQuery(/^gc_view_/, async (ctx) => {
-  ctx.answerCallbackQuery().catch(() => { });
-  if (!(await isAdmin(ctx.from.id))) return;
-  var code = ctx.callbackQuery.data.replace("gc_view_", "");
-  var gc = await GiftCode.findOne({ code: code, type: "redeem" }).lean();
-  if (!gc) return;
-  var text = "<b>Code:</b> <code>" + gc.code + "</code>\n\n💰 Amount: " + RUPEE + gc.amount + "\n📊 Claimed: " + gc.usedUsers.length + "/" + gc.maxUses;
-  var kb = new InlineKeyboard().row({ text: "Delete", callback_data: "gc_del_" + gc.code, style: "danger" }).row({ text: "Back", callback_data: "adm_create_gift", style: "primary" });
-  await ctx.editMessageText(text, { reply_markup: kb, parse_mode: "HTML" }).catch(() => { });
-});
-
-bot.callbackQuery(/^gc_del_/, async (ctx) => {
-  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
-  var code = ctx.callbackQuery.data.replace("gc_del_", "");
-  await GiftCode.deleteOne({ code: code, type: "redeem" });
-  await ctx.answerCallbackQuery({ text: "Deleted!" }).catch(() => { });
-  await renderGiftCodePanel(ctx);
-});
-
 bot.callbackQuery("adm_redeem", async (ctx) => {
   ctx.answerCallbackQuery().catch(() => { });
   if (!(await isAdmin(ctx.from.id))) return;
   await renderGiftCodePanel(ctx);
 });
-
+bot.callbackQuery("gc_create", async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  global.giftCodeDrafts = global.giftCodeDrafts || {};
+  var draft = newGiftDraft();
+  global.giftCodeDrafts[ctx.from.id] = draft;
+  await ctx.answerCallbackQuery().catch(() => { });
+  await renderGiftWizard(ctx, draft);
+});
 bot.callbackQuery("adm_redeem_add", async (ctx) => {
-  ctx.answerCallbackQuery().catch(() => { });
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  global.giftCodeDrafts = global.giftCodeDrafts || {};
+  var draft = newGiftDraft();
+  global.giftCodeDrafts[ctx.from.id] = draft;
+  await ctx.answerCallbackQuery().catch(() => { });
+  await renderGiftWizard(ctx, draft);
+});
+bot.callbackQuery("gc_step_code", async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  await ctx.answerCallbackQuery().catch(() => { });
+  await ctx.editMessageText("<b>Choose Gift Code</b>\n\nGenerate a secure random code or enter your own.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "⚡ Auto Generate", callback_data: "gc_auto_code", style: "success" }], [{ text: "✏️ Custom Code", callback_data: "gc_custom_code", style: "primary" }], [{ text: "Back", callback_data: "gc_wizard_back", style: "primary" }]] } }).catch(() => { });
+});
+bot.callbackQuery("gc_auto_code", async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  global.giftCodeDrafts = global.giftCodeDrafts || {};
+  var draft = global.giftCodeDrafts[ctx.from.id] || newGiftDraft();
+  draft.code = generateGiftCode(8);
+  global.giftCodeDrafts[ctx.from.id] = draft;
+  await ctx.answerCallbackQuery({ text: "Code generated" }).catch(() => { });
+  await renderGiftWizard(ctx, draft);
+});
+bot.callbackQuery("gc_custom_code", async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  userState[ctx.from.id] = "GIFT_DRAFT_CODE";
+  await ctx.answerCallbackQuery().catch(() => { });
+  await ctx.editMessageText("Send a custom code (3–40 letters, numbers, hyphens or underscores):", { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "gc_wizard_back", style: "primary" }]] } }).catch(() => { });
+});
+bot.callbackQuery("gc_step_amount", async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  userState[ctx.from.id] = "GIFT_DRAFT_AMOUNT";
+  await ctx.answerCallbackQuery().catch(() => { });
+  await ctx.editMessageText("Enter the reward amount in INR (zero is allowed):", { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "gc_wizard_back", style: "primary" }]] } }).catch(() => { });
+});
+bot.callbackQuery("gc_step_ref", async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  userState[ctx.from.id] = "GIFT_DRAFT_REFERRALS";
+  await ctx.answerCallbackQuery().catch(() => { });
+  await ctx.editMessageText("Enter the minimum number of users referred to this bot (0 for no requirement):", { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "gc_wizard_back", style: "primary" }]] } }).catch(() => { });
+});
+bot.callbackQuery("gc_step_limit", async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  userState[ctx.from.id] = "GIFT_DRAFT_LIMIT";
+  await ctx.answerCallbackQuery().catch(() => { });
+  await ctx.editMessageText("Enter the maximum number of users who may claim this code (1 or more):", { reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "gc_wizard_back", style: "primary" }]] } }).catch(() => { });
+});
+bot.callbackQuery("gc_step_msg", async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  userState[ctx.from.id] = "GIFT_DRAFT_MESSAGE";
+  await ctx.answerCallbackQuery().catch(() => { });
+  await ctx.editMessageText("Send the success message shown after claiming, or send <code>-</code> for the default message.", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "gc_wizard_back", style: "primary" }]] } }).catch(() => { });
+});
+bot.callbackQuery("gc_wizard_back", async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  var draft = global.giftCodeDrafts && global.giftCodeDrafts[ctx.from.id];
+  if (!draft) draft = newGiftDraft();
+  delete userState[ctx.from.id];
+  await ctx.answerCallbackQuery().catch(() => { });
+  await renderGiftWizard(ctx, draft);
+});
+bot.callbackQuery("gc_draft_save", async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  var draft = global.giftCodeDrafts && global.giftCodeDrafts[ctx.from.id];
+  if (!draft || !draft.code || !draft.amountSet) return ctx.answerCallbackQuery({ text: "Set code and reward first", show_alert: true }).catch(() => { });
+  try {
+    if (draft.originalCode) {
+      var existingGift = await GiftCode.findOne({ code: draft.originalCode, type: "redeem" });
+      if (!existingGift) throw new Error("Gift code not found");
+      if (Number(draft.maxUses || 1) < existingGift.usedUsers.length) throw new Error("Claim limit cannot be lower than claims already made");
+      if (draft.code !== draft.originalCode && await GiftCode.exists({ code: { $regex: "^" + draft.code + "$", $options: "i" }, type: "redeem", _id: { $ne: existingGift._id } })) throw Object.assign(new Error("That gift code already exists"), { code: 11000 });
+      existingGift.code = draft.code;
+      existingGift.amount = Number(draft.amount);
+      existingGift.minReferrals = Number(draft.minReferrals || 0);
+      existingGift.maxUses = Number(draft.maxUses || 1);
+      existingGift.claimMessage = draft.claimMessage || "Code claimed successfully!";
+      existingGift.updatedAt = new Date();
+      await existingGift.save();
+      await logAdminAction(ctx.from.id, ctx.from.first_name || "Admin", "Gift Code Updated", draft.code, Number(draft.amount));
+    } else {
+      await GiftCode.create({ code: draft.code, amount: Number(draft.amount), type: "redeem", minReferrals: Number(draft.minReferrals || 0), maxUses: Number(draft.maxUses || 1), usedUsers: [], claimMessage: draft.claimMessage || "Code claimed successfully!", isActive: true });
+      await logAdminAction(ctx.from.id, ctx.from.first_name || "Admin", "Gift Code Created", draft.code, Number(draft.amount));
+    }
+    delete global.giftCodeDrafts[ctx.from.id];
+    delete userState[ctx.from.id];
+    await ctx.answerCallbackQuery({ text: "Gift code created" }).catch(() => { });
+    await renderGiftCodePanel(ctx);
+  } catch (error) {
+    var message = error && error.code === 11000 ? "That gift code already exists" : "Could not create gift code";
+    await ctx.answerCallbackQuery({ text: message, show_alert: true }).catch(() => { });
+  }
+});
+bot.callbackQuery(/^gc_view_/, async (ctx) => {
+  await ctx.answerCallbackQuery().catch(() => { });
   if (!(await isAdmin(ctx.from.id))) return;
-  userState[ctx.from.id] = "WAITING_REDEEM_CODES";
-  await ctx.editMessageText("➕ <b>Add Redeem Codes</b>\n\n📝 Format: <code>CODE AMOUNT</code>\n\nExample:\n<code>WELCOME100 100</code>", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "adm_create_gift", style: "danger" }]] } }).catch(() => { });
+  var code = ctx.callbackQuery.data.replace("gc_view_", "");
+  var gift = await GiftCode.findOne({ code: code, type: "redeem" }).lean();
+  if (!gift) return renderGiftCodePanel(ctx);
+  var referralsRequired = Number(gift.minReferrals || 0);
+  var text = "<b>Gift Code Details</b>\n\nCode: <code>" + escapeHtml(gift.code) + "</code>\nReward: " + RUPEE + Number(gift.amount || 0).toFixed(2) + "\nMinimum referrals: " + referralsRequired + "\nClaims: " + (gift.usedUsers || []).length + "/" + gift.maxUses + "\nStatus: " + (gift.isActive === false ? "🔴 Disabled" : "🟢 Active") + "\nMessage: " + escapeHtml(gift.claimMessage || "Code claimed successfully!");
+  var kb = new InlineKeyboard().row({ text: "✏️ Edit", callback_data: "gc_edit_" + gift.code, style: "primary" }).row({ text: gift.isActive === false ? "Enable" : "Disable", callback_data: "gc_toggle_" + gift.code, style: gift.isActive === false ? "success" : "primary" }).row({ text: "Delete", callback_data: "gc_del_" + gift.code, style: "danger" }).row({ text: "Back", callback_data: "adm_create_gift", style: "primary" });
+  await ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: kb }).catch(() => { });
+});
+bot.callbackQuery(/^gc_edit_/, async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  var code = ctx.callbackQuery.data.replace("gc_edit_", "");
+  var gift = await GiftCode.findOne({ code: code, type: "redeem" }).lean();
+  if (!gift) return ctx.answerCallbackQuery({ text: "Gift code not found", show_alert: true }).catch(() => { });
+  global.giftCodeDrafts = global.giftCodeDrafts || {};
+  global.giftCodeDrafts[ctx.from.id] = { originalCode: gift.code, code: gift.code, amount: Number(gift.amount || 0), amountSet: true, minReferrals: Number(gift.minReferrals || 0), maxUses: Number(gift.maxUses || 1), claimMessage: gift.claimMessage || "Code claimed successfully!" };
+  await ctx.answerCallbackQuery().catch(() => { });
+  await renderGiftWizard(ctx, global.giftCodeDrafts[ctx.from.id]);
+});
+bot.callbackQuery(/^gc_toggle_/, async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  var code = ctx.callbackQuery.data.replace("gc_toggle_", "");
+  if (!isValidGiftCode(code)) return ctx.answerCallbackQuery({ text: "Invalid gift code", show_alert: true }).catch(() => { });
+  var gift = await GiftCode.findOne({ code: { $regex: "^" + code + "$", $options: "i" }, type: "redeem" });
+  if (!gift) return ctx.answerCallbackQuery({ text: "Gift code not found", show_alert: true }).catch(() => { });
+  gift.isActive = gift.isActive === false;
+  gift.updatedAt = new Date();
+  await gift.save();
+  await ctx.answerCallbackQuery({ text: gift.isActive ? "Enabled" : "Disabled" }).catch(() => { });
+  await renderGiftCodePanel(ctx);
+});
+bot.callbackQuery(/^gc_del_/, async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  var code = ctx.callbackQuery.data.replace("gc_del_", "");
+  if (!isValidGiftCode(code)) return ctx.answerCallbackQuery({ text: "Invalid gift code", show_alert: true }).catch(() => { });
+  await GiftCode.deleteOne({ code: { $regex: "^" + code + "$", $options: "i" }, type: "redeem" });
+  await ctx.answerCallbackQuery({ text: "Deleted" }).catch(() => { });
+  await renderGiftCodePanel(ctx);
+});
+bot.callbackQuery("gc_channel", async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  var settings = await getGiftSettings();
+  await ctx.answerCallbackQuery().catch(() => { });
+  var label = settings.notifyEnabled ? "🔔 Notifications: 🟢 ON" : "🔔 Notifications: 🔴 OFF";
+  var text = "<b>📢 Gift Claim Proof Notifications</b>\n\nChannel: " + escapeHtml(settings.channelTitle || "Not set") + " (<code>" + escapeHtml(settings.channelId || "None") + "</code>)\nDelivery: " + (settings.notifyEnabled ? "ON" : "OFF");
+  await ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: label, callback_data: "gc_toggle_notify", style: settings.notifyEnabled ? "success" : "primary" }], [{ text: "✏️ Change Channel", callback_data: "gc_set_channel", style: "primary" }, { text: "Back", callback_data: "adm_create_gift", style: "primary" }]] } }).catch(() => { });
+});
+bot.callbackQuery("gc_toggle_notify", async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  var settings = await getGiftSettings();
+  if (!settings.notifyEnabled && !settings.channelId) return ctx.answerCallbackQuery({ text: "Set the proof channel first", show_alert: true }).catch(() => { });
+  await setConfig("gift_code_notify_enabled", !settings.notifyEnabled);
+  await ctx.answerCallbackQuery({ text: !settings.notifyEnabled ? "Notifications enabled" : "Notifications disabled" }).catch(() => { });
+  var updated = await getGiftSettings();
+  await ctx.editMessageText("<b>📢 Gift Claim Proof Notifications</b>\n\nChannel: " + escapeHtml(updated.channelTitle || "Not set") + " (<code>" + escapeHtml(updated.channelId || "None") + "</code>)\nDelivery: " + (updated.notifyEnabled ? "ON" : "OFF"), { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: updated.notifyEnabled ? "🔔 Notifications: 🟢 ON" : "🔔 Notifications: 🔴 OFF", callback_data: "gc_toggle_notify", style: updated.notifyEnabled ? "success" : "primary" }], [{ text: "✏️ Change Channel", callback_data: "gc_set_channel", style: "primary" }, { text: "Back", callback_data: "adm_create_gift", style: "primary" }]] } }).catch(() => { });
+});
+bot.callbackQuery("gc_set_channel", async (ctx) => {
+  if (!(await isAdmin(ctx.from.id))) return ctx.answerCallbackQuery({ text: "Unauthorized", show_alert: true }).catch(() => { });
+  userState[ctx.from.id] = "GIFT_SET_CHANNEL";
+  await ctx.answerCallbackQuery().catch(() => { });
+  await ctx.editMessageText("Send a public channel @username or numeric chat ID. The bot must be able to post there.", { reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "gc_channel", style: "danger" }]] } }).catch(() => { });
 });
 
 bot.callbackQuery("adm_amazon", async (ctx) => {
@@ -5023,6 +5244,12 @@ bot.command("start", async (ctx) => {
     user.firstName = ctx.from.first_name || "";
     user.lastName = ctx.from.last_name || "";
     user.username = ctx.from.username || "";
+    var startPayloadForReferral = String(ctx.match || "").trim().split(/\s+/)[0];
+    var referralMatch = startPayloadForReferral.match(/^ref_(\d+)$/i);
+    if (isNewUser && referralMatch) {
+      var referralOwnerId = Number(referralMatch[1]);
+      if (Number.isSafeInteger(referralOwnerId) && referralOwnerId > 0 && referralOwnerId !== Number(userId) && await User.exists({ userId: referralOwnerId })) user.referredBy = referralOwnerId;
+    }
     await user.save();
     if (isNewUser) {
       await NewUserLog.findOneAndUpdate({ userId }, { firstName: ctx.from.first_name || "", username: ctx.from.username || "", startTime: new Date() }, { upsert: true });
@@ -5477,7 +5704,17 @@ bot.callbackQuery("gift_bonus_daily", async (ctx) => {
 bot.callbackQuery("gift_redeem_start", async (ctx) => {
   await ctx.answerCallbackQuery().catch(() => { });
   userState[ctx.from.id] = "WAITING_FOR_GIFT_REDEEM";
-  await ctx.editMessageText("🎟️ <b>Redeem Gift Code</b>\n\nSend your gift code:", { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "gift_redeem_cancel", style: "danger" }]] } }).catch(() => { });
+  var referrals = await User.countDocuments({ referredBy: Number(ctx.from.id) });
+  var botUsername = String(await getConfig("bot_username", "") || "").replace(/^@/, "");
+  if (!botUsername) { try { var giftBotInfo = await ctx.api.getMe(); botUsername = giftBotInfo.username || ""; } catch (e) { } }
+  var rows = [[{ text: "Cancel", callback_data: "gift_redeem_cancel", style: "danger" }]];
+  var text = "🎟️ <b>Redeem Gift Code</b>\n\nSend your gift code:\nCurrent referrals: <code>" + referrals + "</code>";
+  if (botUsername) {
+    var referralLink = "https://t.me/" + botUsername + "?start=ref_" + Number(ctx.from.id);
+    text += "\n\nShare your personal link to count new referrals:";
+    rows.push([{ text: "👥 Invite Friends", url: referralLink, style: "success" }]);
+  }
+  await ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: { inline_keyboard: rows } }).catch(() => { });
 });
 
 bot.callbackQuery("gift_redeem_cancel", async (ctx) => {
@@ -6493,13 +6730,10 @@ bot.on("message:text", async (ctx, next) => {
       }
       if (state === "WAITING_FOR_GIFT_REDEEM") {
         delete userState[userId];
-        var gift = await GiftCode.findOneAndUpdate({ code: text, type: "redeem", usedUsers: { $ne: userId }, $expr: { $lt: [{ $size: "$usedUsers" }, "$maxUses"] } }, { $push: { usedUsers: userId } }, { new: true });
-        if (!gift) return ctx.reply("🚫 Invalid or expired!", { reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
-        var userG = await getUser(userId);
-        userG.balance += gift.amount;
-        await userG.save();
-        await logBalanceHistory(userId, "Gift Redeemed (" + gift.code + ")", gift.amount);
-        return ctx.reply("🎉 Gift redeemed! Added " + RUPEE + gift.amount + ".", { reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
+        var giftResult = await claimGiftCode(userId, text, "Bot");
+        if (giftResult.error) return ctx.reply("🚫 " + escapeHtml(giftResult.error), { parse_mode: "HTML", reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
+        var claimMessage = giftResult.gift.claimMessage || "Code claimed successfully!";
+        return ctx.reply("🎉 " + escapeHtml(claimMessage) + "\nAdded: " + RUPEE + giftResult.amount.toFixed(2) + "\nNew Balance: " + RUPEE + Number(giftResult.user.balance || 0).toFixed(2), { parse_mode: "HTML", reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
       }
       return;
     }
@@ -6551,13 +6785,6 @@ bot.on("message:text", async (ctx, next) => {
       userState[userId] = "AWAITING_WITHDRAW_METHOD";
       return ctx.reply("<b>Choose Withdraw Method</b>", { reply_markup: { inline_keyboard: buttons }, parse_mode: "HTML" }).catch(() => { });
     } else {
-      var gift2 = await GiftCode.findOneAndUpdate({ code: text, type: "redeem", usedUsers: { $ne: userId }, $expr: { $lt: [{ $size: "$usedUsers" }, "$maxUses"] } }, { $push: { usedUsers: userId } }, { new: true }).catch(function() { return null; });
-      if (gift2) {
-        userF.balance += gift2.amount;
-        await userF.save();
-        await logBalanceHistory(userId, "Gift Redeemed (" + gift2.code + ")", gift2.amount);
-        return ctx.reply("🎉 Added " + RUPEE + gift2.amount + "!", { reply_markup: await buildKeyboardFromLayout(userId) }).catch(() => { });
-      }
       return sendUnknownCommand(ctx);
     }
   } catch (e) { console.error("message:text error:", e.message); }
@@ -6610,7 +6837,7 @@ async function handleAdminTextInput(ctx, text, userId, state) {
       }
       await ctx.reply("Deposit rejected and user notified."); return true;
     }
-    var adminOnlyPrefixes = ["BROADCAST_WAIT_MSG", "BROADCAST_ADD_BUTTONS", "BROADCAST_TO_CHANNELS", "WAITING_ADMIN_ADD", "WAITING_NEW_OWNER", "WAITING_TAX_PERCENT", "QP_SET_TAX", "BAN_USER_WAIT", "UNBAN_USER_WAIT", "BAN_WALLET_WAIT", "WAITING_FOR_ADD_BAL", "WAITING_FOR_REM_BAL", "WAITING_FOR_TRACKER_ID", "WAITING_FOR_USER_MESSAGE", "TASK_FIELD_NAME", "TASK_FIELD_REWARD", "TASK_FIELD_BULK_THRESHOLD", "TASK_FIELD_BULK_REWARD", "TASK_FIELD_LINK", "TASK_FIELD_DESC", "TASK_FIELD_CUSTOM_TIME", "AUTO_REFER_DRAFT_TARGET", "AUTO_REFER_DRAFT_KEYWORDS", "AUTO_REFER_SET_TARGET_", "AUTO_REFER_SET_KEYWORDS_",  "TASK_EDIT_DESC_", "TASK_EDIT_TITLE_", "TASK_EDIT_REWARD_", "TASK_EDIT_LINK_", "TASK_EDIT_CHANNEL_", "WAITING_TASK_ALERT_CHANNEL", "TASK_SEARCH", "WAITING_REDEEM_CODES", "WAITING_AMAZON_CODES", "LIVEFUND_WAIT_AMOUNT", "CH_EDIT_LINK_", "SL_EDIT_", "EDIT_WELCOME_TEXT", "EDIT_FOOTER_TEXT", "EDIT_START_TITLE", "EDIT_START_LINK_PREFIX", "EDIT_START_LINK_CLICKABLE", "EDIT_START_URL", "SUPPORT_SET", "GW_WAIT_NAME_V2", "GW_WAIT_URL_V2_", "GW_EDIT_URL_", "GW_MIN_", "GW_MAX_", "GW_PAYOUT_", "ADD_CHANNEL_WAIT", "SET_PAYOUT_CHANNEL", "ADD_SOCIAL_LINK", "ADMWD_MIN_", "ADMWD_MAX_", "UADD_WAIT_", "UREM_WAIT_", "UMSG_WAIT_", "UNKNOWN_CMD_EDIT_TEXT", "KBC_EDIT_NAME_", "APC_EDIT_NAME_", "QP_WHITELIST_ADD", "QP_WHITELIST_REMOVE", "AUTO_UPI_SIMPLE_NAME", "AUTO_UPI_SIMPLE_URL_", "AUTO_UPI_ADVANCED_INPUT", "AUTO_UPI_EDIT_NAME_", "AUTO_UPI_EDIT_URL_", "AUTO_UPI_MIN_", "AUTO_UPI_MAX_", "AUTO_UPI_PAYOUT_"];
+    var adminOnlyPrefixes = ["BROADCAST_WAIT_MSG", "BROADCAST_ADD_BUTTONS", "BROADCAST_TO_CHANNELS", "WAITING_ADMIN_ADD", "WAITING_NEW_OWNER", "WAITING_TAX_PERCENT", "QP_SET_TAX", "BAN_USER_WAIT", "UNBAN_USER_WAIT", "BAN_WALLET_WAIT", "WAITING_FOR_ADD_BAL", "WAITING_FOR_REM_BAL", "WAITING_FOR_TRACKER_ID", "WAITING_FOR_USER_MESSAGE", "GIFT_DRAFT_CODE", "GIFT_DRAFT_AMOUNT", "GIFT_DRAFT_REFERRALS", "GIFT_DRAFT_LIMIT", "GIFT_DRAFT_MESSAGE", "GIFT_SET_CHANNEL", "TASK_FIELD_NAME", "TASK_FIELD_REWARD", "TASK_FIELD_BULK_THRESHOLD", "TASK_FIELD_BULK_REWARD", "TASK_FIELD_LINK", "TASK_FIELD_DESC", "TASK_FIELD_CUSTOM_TIME", "AUTO_REFER_DRAFT_TARGET", "AUTO_REFER_DRAFT_KEYWORDS", "AUTO_REFER_SET_TARGET_", "AUTO_REFER_SET_KEYWORDS_",  "TASK_EDIT_DESC_", "TASK_EDIT_TITLE_", "TASK_EDIT_REWARD_", "TASK_EDIT_LINK_", "TASK_EDIT_CHANNEL_", "WAITING_TASK_ALERT_CHANNEL", "TASK_SEARCH", "WAITING_REDEEM_CODES", "WAITING_AMAZON_CODES", "LIVEFUND_WAIT_AMOUNT", "CH_EDIT_LINK_", "SL_EDIT_", "EDIT_WELCOME_TEXT", "EDIT_FOOTER_TEXT", "EDIT_START_TITLE", "EDIT_START_LINK_PREFIX", "EDIT_START_LINK_CLICKABLE", "EDIT_START_URL", "SUPPORT_SET", "GW_WAIT_NAME_V2", "GW_WAIT_URL_V2_", "GW_EDIT_URL_", "GW_MIN_", "GW_MAX_", "GW_PAYOUT_", "ADD_CHANNEL_WAIT", "SET_PAYOUT_CHANNEL", "ADD_SOCIAL_LINK", "ADMWD_MIN_", "ADMWD_MAX_", "UADD_WAIT_", "UREM_WAIT_", "UMSG_WAIT_", "UNKNOWN_CMD_EDIT_TEXT", "KBC_EDIT_NAME_", "APC_EDIT_NAME_", "QP_WHITELIST_ADD", "QP_WHITELIST_REMOVE", "AUTO_UPI_SIMPLE_NAME", "AUTO_UPI_SIMPLE_URL_", "AUTO_UPI_ADVANCED_INPUT", "AUTO_UPI_EDIT_NAME_", "AUTO_UPI_EDIT_URL_", "AUTO_UPI_MIN_", "AUTO_UPI_MAX_", "AUTO_UPI_PAYOUT_"];
     var isAdminOnly = adminOnlyPrefixes.some(function(p) { return state === p || (p.slice(-1) === "_" && state.indexOf(p) === 0); });
     if (!isAdminOnly) return false;
     if (state === "BROADCAST_WAIT_MSG") {
@@ -6818,6 +7045,59 @@ async function handleAdminTextInput(ctx, text, userId, state) {
       try { await ctx.api.sendMessage(tid6, "📨 <b>Admin Message</b>\n\n" + message, { parse_mode: "HTML" }).catch(() => { }); await ctx.reply("✅ Sent to <code>" + tid6 + "</code>!", { parse_mode: "HTML" }).catch(() => { }); }
       catch (e) { await ctx.reply("❌ Failed: " + e.message).catch(() => { }); }
       return true;
+    }
+    if (state === "GIFT_DRAFT_CODE" || state === "GIFT_DRAFT_AMOUNT" || state === "GIFT_DRAFT_REFERRALS" || state === "GIFT_DRAFT_LIMIT" || state === "GIFT_DRAFT_MESSAGE") {
+      global.giftCodeDrafts = global.giftCodeDrafts || {};
+      var giftDraft = global.giftCodeDrafts[userId];
+      if (!giftDraft) { delete userState[userId]; await ctx.reply("Gift code draft expired. Open Gift Code Manager and start again."); return true; }
+      if (state === "GIFT_DRAFT_CODE") {
+        var customGiftCode = normalizeGiftCode(text);
+        if (!isValidGiftCode(customGiftCode)) { await ctx.reply("❌ Use 3–40 letters, numbers, hyphens, or underscores."); return true; }
+        if (await GiftCode.exists({ code: { $regex: "^" + customGiftCode + "$", $options: "i" }, type: "redeem" })) { await ctx.reply("❌ That code already exists. Choose another."); return true; }
+        giftDraft.code = customGiftCode;
+      } else if (state === "GIFT_DRAFT_AMOUNT") {
+        var giftAmount = Number(text.replace(/[₹,\s]/g, ""));
+        if (!Number.isFinite(giftAmount) || giftAmount < 0 || giftAmount > 1000000000) { await ctx.reply("❌ Enter a valid reward amount (0 or more)."); return true; }
+        giftDraft.amount = giftAmount;
+        giftDraft.amountSet = true;
+      } else if (state === "GIFT_DRAFT_REFERRALS") {
+        var minReferrals = Number(text.trim());
+        if (!Number.isSafeInteger(minReferrals) || minReferrals < 0 || minReferrals > 10000000) { await ctx.reply("❌ Send a whole number of referrals (0 or more)."); return true; }
+        giftDraft.minReferrals = minReferrals;
+      } else if (state === "GIFT_DRAFT_LIMIT") {
+        var claimLimit = Number(text.trim());
+        if (!Number.isSafeInteger(claimLimit) || claimLimit < 1 || claimLimit > 10000000) { await ctx.reply("❌ Claim limit must be a whole number of at least 1."); return true; }
+        giftDraft.maxUses = claimLimit;
+      } else {
+        giftDraft.claimMessage = text.trim() === "-" ? "Code claimed successfully!" : text.trim().slice(0, 500);
+      }
+      global.giftCodeDrafts[userId] = giftDraft;
+      delete userState[userId];
+      return ctx.reply("<b>✨ Create Gift Code</b>\n\nConfigure code, reward, minimum referrals, claim limit, and the optional success message.", { parse_mode: "HTML", reply_markup: giftWizardKeyboard(giftDraft) }).catch(() => { });
+    }
+    if (state === "GIFT_SET_CHANNEL") {
+      var channelInput = text.trim();
+      if (channelInput === "-") {
+        await setConfig("gift_code_channel_id", "");
+        await setConfig("gift_code_channel_title", "Not set");
+        await setConfig("gift_code_notify_enabled", false);
+      } else {
+        try {
+          var giftChannel = await ctx.api.getChat(channelInput);
+          if (giftChannel.type !== "channel" && giftChannel.type !== "group" && giftChannel.type !== "supergroup") throw new Error("Choose a Telegram channel or group.");
+          var giftBotInfo = await ctx.api.getMe();
+          var giftBotMember = await ctx.api.getChatMember(giftChannel.id, giftBotInfo.id);
+          if (!giftBotMember || (giftBotMember.status !== "administrator" && giftBotMember.status !== "creator")) throw new Error("Make the bot an administrator in that channel/group first.");
+          await setConfig("gift_code_channel_id", String(giftChannel.id));
+          await setConfig("gift_code_channel_title", giftChannel.title || giftChannel.username || String(giftChannel.id));
+        } catch (giftChannelError) {
+          await ctx.reply("❌ " + escapeHtml(giftChannelError.message || "Could not access channel."), { parse_mode: "HTML" }).catch(() => { });
+          return true;
+        }
+      }
+      delete userState[userId];
+      var giftSettingsNow = await getGiftSettings();
+      return ctx.reply("📢 <b>Gift proof channel updated</b>\n\nChannel: " + escapeHtml(giftSettingsNow.channelTitle || "Not set") + " (<code>" + escapeHtml(giftSettingsNow.channelId || "None") + "</code>)\nNotifications: " + (giftSettingsNow.notifyEnabled ? "ON" : "OFF"), { parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "Back", callback_data: "gc_channel", style: "primary" }]] } }).catch(() => { });
     }
     if (state === "AUTO_REFER_DRAFT_TARGET") {
       var draftTarget = global.taskCreation && global.taskCreation[userId];
@@ -9085,6 +9365,19 @@ app.post("/miniapp/api/submit-refer", async (req, res) => {
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
 
+app.post("/miniapp/api/gift/referral-info", async (req, res) => {
+  try {
+    var body = req.body || {};
+    var uid = parseMiniAppUserId(body.userId);
+    if (!uid) return res.json({ success: false, error: "Invalid user" });
+    if (!assertMiniAppOwnership(req, res, uid)) return;
+    var referrals = await User.countDocuments({ referredBy: uid });
+    var botUsername = String(await getConfig("bot_username", "") || "").replace(/^@/, "");
+    if (!botUsername) { try { var me = await bot.api.getMe(); botUsername = me.username || ""; } catch (e) { } }
+    res.json({ success: true, referrals: referrals, referralLink: botUsername ? "https://t.me/" + botUsername + "?start=ref_" + uid : "" });
+  } catch (error) { res.status(500).json({ success: false, error: error.message }); }
+});
+
 app.post("/miniapp/api/gift/redeem", async (req, res) => {
   try {
     var body = req.body || {};
@@ -9093,13 +9386,9 @@ app.post("/miniapp/api/gift/redeem", async (req, res) => {
     if (!uid) return res.json({ success: false, error: "Invalid user" });
     if (!assertMiniAppOwnership(req, res, uid)) return;
     if (!code) return res.json({ success: false, error: "Enter a gift code" });
-    var gift = await GiftCode.findOneAndUpdate({ code: code, type: "redeem", usedUsers: { $ne: uid }, $expr: { $lt: [{ $size: "$usedUsers" }, "$maxUses"] } }, { $push: { usedUsers: uid } }, { new: true });
-    if (!gift) return res.json({ success: false, error: "Invalid or expired gift code" });
-    var user = await getUser(uid);
-    user.balance = (user.balance || 0) + gift.amount;
-    await user.save();
-    await logBalanceHistory(uid, "Gift Redeemed (" + gift.code + ") (MiniApp)", gift.amount);
-    res.json({ success: true, amount: gift.amount, newBalance: user.balance, message: "Gift redeemed!" });
+    var result = await claimGiftCode(uid, code, "Mini App");
+    if (result.error) return res.json({ success: false, error: result.error });
+    res.json({ success: true, amount: result.amount, newBalance: Number(result.user.balance || 0), message: result.gift.claimMessage || "Code claimed successfully!" });
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
 
@@ -9504,6 +9793,115 @@ app.post("/miniapp/api/admin/remove-balance", async (req, res) => {
     try { await bot.api.sendMessage(targetId, "💸 <b>Balance Removed</b>\n\nAmount: " + RUPEE + amt.toFixed(2) + "\nNew Balance: " + RUPEE + user.balance.toFixed(2), { parse_mode: "HTML" }).catch(() => { }); } catch (e) { }
     res.json({ success: true, newBalance: user.balance });
   } catch (e) { res.json({ success: false, error: e.message }); }
+});
+
+app.get("/miniapp/api/admin/gift-codes", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var gifts = await GiftCode.find({ type: "redeem" }).sort({ createdAt: -1 }).limit(100).lean();
+    var settings = await getGiftSettings();
+    res.json({ success: true, codes: gifts.map(function(gift) {
+      return { code: gift.code, amount: Number(gift.amount || 0), minReferrals: Number(gift.minReferrals || 0), maxUses: Number(gift.maxUses || 1), claimedCount: (gift.usedUsers || []).length, claimMessage: gift.claimMessage || "Code claimed successfully!", isActive: gift.isActive !== false, createdAt: gift.createdAt };
+    }), settings: settings });
+  } catch (error) { res.status(500).json({ success: false, error: error.message }); }
+});
+
+app.post("/miniapp/api/admin/gift-codes/save", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var body = req.body || {};
+    var code = normalizeGiftCode(body.code);
+    var amount = Number(body.amount);
+    var minReferrals = Number(body.minReferrals || 0);
+    var maxUses = Number(body.maxUses || 1);
+    var claimMessage = String(body.claimMessage == null ? "Code claimed successfully!" : body.claimMessage).trim().slice(0, 500) || "Code claimed successfully!";
+    var originalCode = normalizeGiftCode(body.originalCode || "");
+    if (!isValidGiftCode(code)) return res.json({ success: false, error: "Code must be 3–40 letters, numbers, hyphens or underscores" });
+    if (originalCode && !isValidGiftCode(originalCode)) return res.json({ success: false, error: "Original gift code is invalid" });
+    if (!Number.isFinite(amount) || amount < 0 || amount > 1000000000) return res.json({ success: false, error: "Enter a valid reward amount (0 or more)" });
+    if (!Number.isSafeInteger(minReferrals) || minReferrals < 0 || minReferrals > 10000000) return res.json({ success: false, error: "Minimum referrals must be a whole number of 0 or more" });
+    if (!Number.isSafeInteger(maxUses) || maxUses < 1 || maxUses > 10000000) return res.json({ success: false, error: "Claim limit must be a whole number of at least 1" });
+    if (originalCode) {
+      var current = await GiftCode.findOne({ code: { $regex: "^" + originalCode + "$", $options: "i" }, type: "redeem" });
+      if (!current) return res.json({ success: false, error: "Gift code not found" });
+      if (maxUses < (current.usedUsers || []).length) return res.json({ success: false, error: "Claim limit cannot be lower than the number of claims already made" });
+      var collision = await GiftCode.findOne({ code: { $regex: "^" + code + "$", $options: "i" }, type: "redeem", _id: { $ne: current._id } }).lean();
+      if (collision) return res.json({ success: false, error: "That gift code already exists" });
+      current.code = code;
+      current.amount = amount;
+      current.minReferrals = minReferrals;
+      current.maxUses = maxUses;
+      current.claimMessage = claimMessage;
+      current.updatedAt = new Date();
+      await current.save();
+      await logAdminAction(adminId, "MiniApp Admin", "Gift Code Updated", code, amount);
+      return res.json({ success: true, message: "Gift code updated" });
+    }
+    if (await GiftCode.exists({ code: { $regex: "^" + code + "$", $options: "i" }, type: "redeem" })) return res.json({ success: false, error: "That gift code already exists" });
+    await GiftCode.create({ code: code, amount: amount, type: "redeem", minReferrals: minReferrals, maxUses: maxUses, usedUsers: [], claimMessage: claimMessage, isActive: true });
+    await logAdminAction(adminId, "MiniApp Admin", "Gift Code Created", code, amount);
+    res.json({ success: true, message: "Gift code created" });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error && error.code === 11000 ? "That gift code already exists" : error.message });
+  }
+});
+
+app.post("/miniapp/api/admin/gift-codes/toggle/:code", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var code = normalizeGiftCode(req.params.code);
+    if (!isValidGiftCode(code)) return res.json({ success: false, error: "Invalid gift code" });
+    var gift = await GiftCode.findOne({ code: { $regex: "^" + code + "$", $options: "i" }, type: "redeem" });
+    if (!gift) return res.json({ success: false, error: "Gift code not found" });
+    gift.isActive = gift.isActive === false;
+    gift.updatedAt = new Date();
+    await gift.save();
+    await logAdminAction(adminId, "MiniApp Admin", gift.isActive ? "Gift Code Enabled" : "Gift Code Disabled", code, 0);
+    res.json({ success: true, isActive: gift.isActive });
+  } catch (error) { res.status(500).json({ success: false, error: error.message }); }
+});
+
+app.post("/miniapp/api/admin/gift-codes/delete/:code", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var code = normalizeGiftCode(req.params.code);
+    if (!isValidGiftCode(code)) return res.json({ success: false, error: "Invalid gift code" });
+    var result = await GiftCode.deleteOne({ code: { $regex: "^" + code + "$", $options: "i" }, type: "redeem" });
+    if (!result.deletedCount) return res.json({ success: false, error: "Gift code not found" });
+    await logAdminAction(adminId, "MiniApp Admin", "Gift Code Deleted", code, 0);
+    res.json({ success: true });
+  } catch (error) { res.status(500).json({ success: false, error: error.message }); }
+});
+
+app.post("/miniapp/api/admin/gift-codes/settings", async (req, res) => {
+  try {
+    var adminId = await requireMiniAppAdmin(req, res);
+    if (!adminId) return;
+    var body = req.body || {};
+    var channelId = String(body.channelId || "").trim();
+    if (!channelId) {
+      await setConfig("gift_code_channel_id", "");
+      await setConfig("gift_code_channel_title", "Not set");
+      await setConfig("gift_code_notify_enabled", false);
+      return res.json({ success: true, settings: await getGiftSettings() });
+    }
+    try {
+      var chat = await bot.api.getChat(channelId);
+      if (["channel", "group", "supergroup"].indexOf(chat.type) < 0) return res.json({ success: false, error: "Use a Telegram group or channel" });
+      var me = await bot.api.getMe();
+      var member = await bot.api.getChatMember(chat.id, me.id);
+      if (!member || (member.status !== "administrator" && member.status !== "creator")) return res.json({ success: false, error: "Add the bot as an administrator to that group/channel" });
+      await setConfig("gift_code_channel_id", String(chat.id));
+      await setConfig("gift_code_channel_title", chat.title || chat.username || String(chat.id));
+      if (body.notifyEnabled != null) await setConfig("gift_code_notify_enabled", body.notifyEnabled === true);
+      await logAdminAction(adminId, "MiniApp Admin", "Gift Proof Channel Updated", String(chat.id), 0);
+      res.json({ success: true, settings: await getGiftSettings() });
+    } catch (error) { res.json({ success: false, error: error.message || "Could not access that channel" }); }
+  } catch (error) { res.status(500).json({ success: false, error: error.message }); }
 });
 
 app.post("/miniapp/api/admin/gateway/create", async (req, res) => {
